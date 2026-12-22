@@ -2,7 +2,7 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.11';
+const APP_VERSION = '3.12';
 const APP_VERSION_CODE = 30;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1581,6 +1581,13 @@ function exportBackup(){
 /* ====== نسخة على السيرفر ====== */
 let syncTimer = null;
 function syncConfigured(){ return !!(DB.settings.syncUrl && DB.settings.syncKey); }
+function hasData(){
+  return COLLECTIONS.some(function(c){ return Array.isArray(DB[c]) && DB[c].length > 0; });
+}
+function payloadCount(data){
+  if(!data) return 0;
+  return COLLECTIONS.reduce(function(s, c){ return s + (Array.isArray(data[c]) ? data[c].length : 0); }, 0);
+}
 let lastSigs = {}, lastIds = {};
 function sigOf(rec){
   try{ return JSON.stringify(rec, function(k, v){ return k === 'updatedAt' ? undefined : v; }); }catch(e){ return ''; }
@@ -1670,6 +1677,11 @@ function syncPayload(){
 }
 function syncPush(manual){
   if(!syncConfigured()) return;
+  if(!hasData()){
+    if(manual) alert('بياناتك فاضية دلوقتي — مش هرفع نسخة فاضية على السيرفر. نزّل من السيرفر الأول أو استرجع نسختك.');
+    return;
+  }
+  if(manual && !DB.settings.lastSync && !confirm('إنت لسه منزّلتش نسخة من السيرفر على الموبايل ده. لو فيه بيانات هناك، اللي عندك هيستبدلها. نكمل؟')) return;
   const payload = syncPayload();
   if(!navigator.onLine){
     DB.settings.pendingSync = true; saveLocal();
@@ -1694,6 +1706,7 @@ function syncPush(manual){
 }
 function scheduleSyncPush(){
   if(!syncConfigured()) return;
+  if(!hasData()) return;
   if(syncTimer) clearTimeout(syncTimer);
   syncTimer = setTimeout(function(){ syncPush(false); }, 2500);
 }
@@ -1745,11 +1758,16 @@ function applyRemote(data, savedAt){
 }
 function syncPull(manual){
   if(!syncConfigured()) return;
+  if(!manual && !DB.settings.lastSync && hasData()) return;
   if(!navigator.onLine){ if(manual) alert('مفيش نت دلوقتي.'); return; }
   fetch(DB.settings.syncUrl, { headers: { 'x-key': DB.settings.syncKey } })
     .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function(res){
       if(!res || !res.data || !Array.isArray(res.data.customers)) throw new Error('مفيش نسخة صالحة');
+      if(payloadCount(res.data) === 0 && hasData()){
+        if(manual) alert('النسخة اللي على السيرفر فاضية — مش هضمّها فوق بياناتك. لو عايز ترفع بياناتك دوس «ارفع دلوقتي».');
+        return;
+      }
       const remoteAt = res.savedAt || 0;
       const localAt = DB.settings.lastSync || 0;
       if(!manual && remoteAt <= localAt) return;
@@ -1946,6 +1964,7 @@ document.addEventListener('click', ev => {
     const sk = document.getElementById('sSyncKey');
     if(sk) DB.settings.syncKey = sk.value.trim();
     saveDB(); closeSheet(); render();
+    if(syncConfigured()) setTimeout(function(){ try{ syncPull(false); }catch(e){} }, 900);
   }
   else if(a === 'enable-notif'){
     if(!('Notification' in window)){ alert('الموبايل ده مش بيدعم الإشعارات.'); return; }
