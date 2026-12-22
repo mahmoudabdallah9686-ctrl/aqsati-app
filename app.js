@@ -201,9 +201,10 @@ function render(){
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === state.view));
   const title = document.getElementById('title');
   if(state.view === 'home'){ title.textContent = 'أقساطي'; mainEl().innerHTML = viewHome(); }
-  else if(state.view === 'month'){ title.textContent = 'الشهر'; mainEl().innerHTML = viewMonth(); }
+  else if(state.view === 'customers'){ title.textContent = 'العملاء'; mainEl().innerHTML = viewCustomers(); }
+  else if(state.view === 'month'){ title.textContent = 'مستحق الشهر'; mainEl().innerHTML = viewMonth(); }
   else if(state.view === 'late'){ title.textContent = 'المتأخرين'; mainEl().innerHTML = viewLate(); }
-  else if(state.view === 'summary'){ title.textContent = 'الملخص'; mainEl().innerHTML = viewSummary(); }
+  else if(state.view === 'cash' || state.view === 'summary'){ title.textContent = 'الخزنة'; mainEl().innerHTML = viewCash(); }
   else if(state.view === 'customer'){ const c = getCustomer(state.customerId); title.textContent = c ? c.name : 'عميل'; mainEl().innerHTML = c ? viewCustomer(c) : viewHome(); }
   window.scrollTo(0, 0);
   nativeSync();
@@ -211,21 +212,13 @@ function render(){
 
 function viewHome(){
   const t = totals();
-  const q = state.query.trim().toLowerCase();
-  const list = DB.customers
-    .filter(c => !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q))
-    .slice()
-    .sort((a, b) => {
-      const sa = customerSummary(a.id), sb = customerSummary(b.id);
-      if(sa.late !== sb.late) return sb.late - sa.late;
-      return sa.remaining - sb.remaining === 0 ? (a.name || '').localeCompare(b.name || '', 'ar') : sb.remaining - sa.remaining;
-    });
+  const m = moneyTotals();
   const soon = upcoming(Number(DB.settings.reminderDays) || 2);
   let html = '';
   html += '<div class="hero">'
     + '<div class="hero-label">إجمالي اللي ليك عند الناس</div>'
     + '<div class="hero-value">' + fmt(t.owed) + ' <small>ج.م</small></div>'
-    + '<div class="hero-sub"><span>متأخر: <b>' + fmt(t.late) + '</b> ج.م</span><span>عملاء: <b>' + t.customers + '</b></span></div>'
+    + '<div class="hero-sub"><span>متأخر: <b>' + fmt(t.late) + '</b> ج.م</span><span>عملاء: <b>' + t.customers + '</b></span><span>الخزنة: <b>' + fmt(m.cash) + '</b></span></div>'
     + '</div>';
 
   if(soon.length){
@@ -233,27 +226,59 @@ function viewHome(){
     html += '<div class="notice"><b>مستحق خلال ' + (Number(DB.settings.reminderDays) || 2) + ' يوم: ' + soon.length + ' قسط</b>' + names + (soon.length > 3 ? ' وغيرهم' : '') + '</div>';
   }
 
-  html += '<div class="search-row"><input id="searchBox" type="search" placeholder="دوّر على عميل بالاسم أو الرقم" value="' + esc(state.query) + '"><button class="btn primary" data-action="new-customer">+ عميل</button></div>';
+  html += '<div class="search-row">'
+    + '<button class="btn primary" data-action="go-customers" style="flex:1">العملاء (' + t.customers + ')</button>'
+    + '<button class="btn ghost" data-action="go-month" style="flex:1">مستحق الشهر</button>'
+    + '</div>';
 
-  if(!DB.customers.length){
-    html += '<div class="empty"><span class="big">🧾</span>لسه مفيش عملاء.<br>اضغط «+ عميل» وابدأ تسجل أول واحد.</div>';
-  }else if(!list.length){
-    html += '<div class="empty">مفيش عميل بالاسم ده.</div>';
-  }else{
-    html += '<div class="section-title">العملاء (' + list.length + ')</div>';
-    list.forEach(c => {
-      const s = customerSummary(c.id);
-      let badge = '';
-      if(s.late > 0) badge = '<span class="badge">متأخر ' + fmt(s.late) + '</span>';
-      else if(s.remaining === 0 && s.deals) badge = '<span class="badge green">خلص</span>';
-      const nextTxt = s.nextDue ? ('الجاي: ' + dLabel(s.nextDue.due) + ' — ' + fmt(s.nextDue.amount) + ' ج.م') : (s.deals ? 'مفيش أقساط جاية' : 'مفيش صفقات لسه');
-      html += '<button class="card" data-action="open-customer" data-id="' + c.id + '">'
-        + '<div class="cust-top"><span class="cust-name">' + esc(c.name) + '</span>' + badge + '</div>'
-        + '<div class="cust-line">عليه: <b>' + fmt(s.remaining) + '</b> ج.م</div>'
-        + '<div class="cust-line">' + nextTxt + '</div>'
+  const late = lateItems().slice(0, 5);
+  if(late.length){
+    html += '<div class="section-title">متأخرين</div>';
+    late.forEach(x => {
+      html += '<button class="card" data-action="open-customer" data-id="' + x.customer.id + '">'
+        + '<div class="cust-top"><span class="cust-name">' + esc(x.customer.name) + '</span><span class="badge">' + fmt(x.row.unpaid) + ' ج.م</span></div>'
+        + '<div class="cust-line">' + esc(x.deal.item || 'صفقة') + ' — كان المفروض ' + dLabel(x.row.due) + '</div>'
         + '</button>';
     });
+  }else{
+    html += '<div class="empty"><span class="big">👍</span>مفيش حد متأخر.</div>';
   }
+  html += '<button class="btn ghost block" data-action="new-customer" style="margin-top:6px">+ عميل جديد</button>';
+  return html;
+}
+
+function viewCustomers(){
+  const q = state.query.trim().toLowerCase();
+  const list = DB.customers
+    .filter(c => !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q))
+    .slice()
+    .sort((a, b) => {
+      const sa = customerSummary(a.id), sb = customerSummary(b.id);
+      if(sa.late !== sb.late) return sb.late - sa.late;
+      return sb.remaining - sa.remaining;
+    });
+  let html = '<div class="search-row"><input id="searchBox" type="search" placeholder="دوّر على عميل بالاسم أو الرقم" value="' + esc(state.query) + '"><button class="btn primary" data-action="new-customer">+ عميل</button></div>';
+  if(!DB.customers.length){
+    html += '<div class="empty"><span class="big">🧾</span>لسه مفيش عملاء.<br>اضغط «+ عميل» وابدأ تسجل أول واحد.</div>';
+    return html;
+  }
+  if(!list.length){
+    html += '<div class="empty">مفيش عميل بالاسم ده.</div>';
+    return html;
+  }
+  html += '<div class="section-title">العملاء (' + list.length + ')</div>';
+  list.forEach(c => {
+    const sm = customerSummary(c.id);
+    let badge = '';
+    if(sm.late > 0) badge = '<span class="badge">متأخر ' + fmt(sm.late) + '</span>';
+    else if(sm.remaining === 0 && sm.deals) badge = '<span class="badge green">خلص</span>';
+    const nextTxt = sm.nextDue ? ('الجاي: ' + dLabel(sm.nextDue.due) + ' — ' + fmt(sm.nextDue.amount) + ' ج.م') : (sm.deals ? 'مفيش أقساط جاية' : 'مفيش صفقات لسه');
+    html += '<button class="card" data-action="open-customer" data-id="' + c.id + '">'
+      + '<div class="cust-top"><span class="cust-name">' + esc(c.name) + '</span>' + badge + '</div>'
+      + '<div class="cust-line">عليه: <b>' + fmt(sm.remaining) + '</b> ج.م</div>'
+      + '<div class="cust-line">' + nextTxt + '</div>'
+      + '</button>';
+  });
   return html;
 }
 
@@ -326,11 +351,11 @@ function dealCard(d){
   return html;
 }
 
-function viewSummary(){
+function viewCash(){
   const t = totals();
   const m = moneyTotals();
   let html = '<div class="hero">'
-    + '<div class="hero-label">نقدي في البيت</div>'
+    + '<div class="hero-label">الخزنة — نقدي في البيت</div>'
     + '<div class="hero-value">' + fmt(m.cash) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>رأس المال: <b>' + fmt(m.capital) + '</b></span><span>محصّل: <b>' + fmt(m.collected) + '</b></span><span>مشتريات: <b>' + fmt(m.purchases) + '</b></span></div>'
     + '</div>';
@@ -343,12 +368,12 @@ function viewSummary(){
     + '<div class="money-box"><div class="k">رأس المال الابتدائي</div><div class="v">' + fmt(m.capital) + '</div></div>'
     + '<div class="money-box red"><div class="k">فلوس الأجهزة (شراء)</div><div class="v">' + fmt(m.purchases) + '</div></div>'
     + '</div>'
-    + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">تعديل نقدي في البيت</button>'
+    + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">تعديل الخزنة</button>'
     + '<button class="btn ghost block" data-action="set-capital" style="margin-top:8px">تعديل رأس المال الابتدائي</button>'
     + '</div>';
   html += '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">الحساب</span></div>'
-    + '<div class="tiny" style="margin-top:6px;line-height:1.9">نقدي في البيت = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
   return html;
@@ -359,7 +384,8 @@ function viewMonth(){
   const d = parseISO(mk + '-01');
   const items = monthDue(mk);
   const total = items.reduce((s, x) => s + x.row.unpaid, 0);
-  let html = '<div class="month-nav">'
+  let html = '<button class="btn ghost" data-action="go-home" style="margin-bottom:10px">‹ الرئيسية</button>'
+    + '<div class="month-nav">'
     + '<button class="btn ghost" data-action="month-prev">‹</button>'
     + '<div class="m">' + MONTHS[d.getMonth()] + ' ' + d.getFullYear() + '</div>'
     + '<button class="btn ghost" data-action="month-next">›</button>'
@@ -538,7 +564,7 @@ function dealSheet(cid){
 
 function cashSheet(){
   const m = moneyTotals();
-  openSheet('<h2>تعديل نقدي في البيت</h2>'
+  openSheet('<h2>تعديل الخزنة</h2>'
     + '<form id="fCash">'
     + '<div class="field"><label>الرقم اللي معاك دلوقتي (كاش)</label><input id="cashVal" type="number" inputmode="decimal" step="0.01" value="' + m.cash + '"></div>'
     + '<div class="hint">لو حصلت حركة بره التطبيق (زودت أو صرفت)، اكتب الرقم الحقيقي اللي معاك والتطبيق هيظبط الحساب عليه، وبعدها الأقساط الجديدة بتتضاف لوحدها.</div>'
@@ -740,6 +766,8 @@ document.addEventListener('click', ev => {
   if(a === 'new-customer'){ customerSheet(null); }
   else if(a === 'open-customer'){ state.customerId = el.dataset.id; state.view = 'customer'; render(); }
   else if(a === 'go-home'){ state.view = 'home'; render(); }
+  else if(a === 'go-customers'){ state.view = 'customers'; render(); }
+  else if(a === 'go-month'){ state.view = 'month'; render(); }
   else if(a === 'edit-customer'){ customerSheet(el.dataset.id); }
   else if(a === 'add-note'){ noteSheet(el.dataset.id); }
   else if(a === 'set-capital'){ capitalSheet(); }
@@ -822,15 +850,18 @@ document.getElementById('btnSettings').addEventListener('click', settingsSheet);
 /* ====== بدء التشغيل ====== */
 loadDB();
 if(!state.month) state.month = monthKey(new Date());
-(function addSummaryTab(){
+(function buildTabs(){
   const tabs = document.getElementById('tabs');
-  if(!tabs || document.getElementById('tabSummary')) return;
-  const b = document.createElement('button');
-  b.className = 'tab';
-  b.id = 'tabSummary';
-  b.dataset.view = 'summary';
-  b.innerHTML = '<span>📊</span>الملخص';
-  tabs.insertBefore(b, tabs.firstChild);
+  if(!tabs) return;
+  tabs.innerHTML = '';
+  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['late', '⏰', 'المتأخرين']];
+  defs.forEach(function(d){
+    const b = document.createElement('button');
+    b.className = 'tab' + (d[0] === 'home' ? ' active' : '');
+    b.dataset.view = d[0];
+    b.innerHTML = '<span>' + d[1] + '</span>' + d[2];
+    tabs.appendChild(b);
+  });
 })();
 render();
 checkNotifications();
