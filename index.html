@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="description" content="تنظيم أقساط العملاء">
+<title>أقساطي</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --teal:#0f766e; --teal-dark:#0b5c56; --teal-soft:#e6f4f1;
+  --bg:#f4f6f5; --card:#ffffff; --text:#12211f; --muted:#6b7d7a;
+  --red:#c0392b; --red-soft:#fdecea; --amber:#b7791f; --amber-soft:#fdf3e0;
+  --green:#1e7d4f; --green-soft:#e7f6ee; --line:#e3e8e7;
+  --radius:16px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--text);
+  font-family:"Segoe UI","Noto Kufi Arabic","Cairo",system-ui,-apple-system,"Tahoma",sans-serif;
+  font-size:16px; line-height:1.5;
+  padding-bottom:calc(74px + env(safe-area-inset-bottom));
+}
+.app{max-width:560px;margin:0 auto}
+.topbar{
+  position:sticky;top:0;z-index:20;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:12px 16px calc(12px + env(safe-area-inset-top)) 16px;
+  background:var(--teal); color:#fff;
+  border-bottom-left-radius:18px;border-bottom-right-radius:18px;
+  box-shadow:0 2px 10px rgba(15,118,110,.18);
+}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{
+  width:36px;height:36px;border-radius:12px;background:rgba(255,255,255,.18);
+  display:grid;place-items:center;font-size:15px;font-weight:700;flex:0 0 auto;
+}
+.topbar h1{font-size:18px;margin:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{
+  background:rgba(255,255,255,.16);border:0;color:#fff;width:38px;height:38px;border-radius:12px;
+  font-size:18px;display:grid;place-items:center;cursor:pointer;flex:0 0 auto;
+}
+main{padding:14px 14px 20px}
+.hero{
+  background:linear-gradient(135deg,var(--teal),#15968b);color:#fff;border-radius:20px;
+  padding:18px;box-shadow:0 6px 18px rgba(15,118,110,.22);margin-bottom:14px;
+}
+.hero-label{font-size:13px;opacity:.9}
+.hero-value{font-size:32px;font-weight:800;letter-spacing:-.5px;margin:2px 0 6px}
+.hero-value small{font-size:15px;font-weight:600;opacity:.9}
+.hero-sub{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;opacity:.95}
+.hero-sub b{font-weight:800}
+.search-row{display:flex;gap:8px;margin-bottom:12px}
+input,select,textarea,button{font-family:inherit;font-size:16px}
+input,select,textarea{
+  width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--text);
+}
+input:focus,select:focus,textarea:focus{outline:2px solid #b7e0da;border-color:var(--teal)}
+.btn{
+  border:0;border-radius:12px;padding:11px 14px;font-weight:700;cursor:pointer;background:#e9eeed;color:var(--text);
+  white-space:nowrap;
+}
+.btn.primary{background:var(--teal);color:#fff}
+.btn.ghost{background:#fff;border:1px solid var(--line)}
+.btn.danger{background:var(--red-soft);color:var(--red)}
+.btn.block{width:100%;display:block}
+.btn:active{transform:scale(.985)}
+.card{
+  background:var(--card);border-radius:var(--radius);padding:14px;margin-bottom:10px;
+  border:1px solid var(--line);box-shadow:0 1px 3px rgba(18,33,31,.04);
+}
+button.card{width:100%;text-align:right;display:block;cursor:pointer}
+.cust-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cust-name{font-weight:700;font-size:17px}
+.cust-line{color:var(--muted);font-size:14px;margin-top:2px}
+.cust-line b{color:var(--text);font-size:15px}
+.badge{
+  font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--red-soft);color:var(--red);
+  white-space:nowrap;
+}
+.badge.soft{background:var(--teal-soft);color:var(--teal-dark)}
+.badge.amber{background:var(--amber-soft);color:var(--amber)}
+.badge.green{background:var(--green-soft);color:var(--green)}
+.section-title{font-size:14px;font-weight:700;color:var(--muted);margin:16px 4px 8px}
+.empty{text-align:center;color:var(--muted);padding:26px 10px;font-size:15px}
+.empty .big{font-size:34px;display:block;margin-bottom:8px}
+.deal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.deal-item{font-weight:700;font-size:16px}
+.deal-meta{font-size:13px;color:var(--muted);margin-top:2px}
+.money-row{display:flex;gap:10px;margin-top:10px}
+.money-box{flex:1;background:var(--bg);border-radius:12px;padding:8px 10px;text-align:center}
+.money-box .k{font-size:11px;color:var(--muted)}
+.money-box .v{font-weight:800;font-size:15px}
+.money-box.hi{background:var(--teal-soft)}
+.money-box.hi .v{color:var(--teal-dark)}
+.money-box.red{background:var(--red-soft)}
+.money-box.red .v{color:var(--red)}
+.progress{height:7px;background:#eef1f0;border-radius:999px;overflow:hidden;margin-top:10px}
+.progress > i{display:block;height:100%;background:var(--teal);border-radius:999px}
+.inst{display:flex;align-items:center;gap:8px;padding:9px 4px;border-top:1px solid var(--line);font-size:14px}
+.inst:first-child{border-top:0}
+.inst-date{flex:0 0 82px;color:var(--muted);font-size:13px}
+.inst-amt{flex:1;font-weight:700}
+.inst.paid .inst-amt{color:var(--green)}
+.inst.late .inst-amt{color:var(--red)}
+.inst-actions{display:flex;gap:6px}
+.mini{
+  border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 10px;font-size:13px;font-weight:700;cursor:pointer;
+}
+.mini.go{background:var(--teal);color:#fff;border-color:var(--teal)}
+.mini.ghost{background:#f7f9f9}
+.tabs{
+  position:fixed;bottom:0;left:0;right:0;z-index:20;display:flex;
+  background:#fff;border-top:1px solid var(--line);
+  padding:6px 6px calc(6px + env(safe-area-inset-bottom)) 6px;
+}
+.tab{
+  flex:1;background:none;border:0;padding:6px 0;color:var(--muted);font-size:12px;font-weight:700;
+  display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;border-radius:12px;
+}
+.tab span{font-size:19px;line-height:1}
+.tab.active{color:var(--teal);background:var(--teal-soft)}
+.sheet-wrap{position:fixed;inset:0;z-index:40;background:rgba(10,20,18,.45);display:flex;align-items:flex-end}
+.sheet-wrap.hidden{display:none}
+.sheet{
+  background:#fff;width:100%;max-width:560px;margin:0 auto;border-radius:20px 20px 0 0;
+  padding:16px 16px calc(16px + env(safe-area-inset-bottom)) 16px;max-height:88vh;overflow:auto;
+}
+.sheet h2{font-size:17px;margin:0 0 12px}
+.field{margin-bottom:10px}
+.field label{display:block;font-size:13px;color:var(--muted);margin-bottom:4px;font-weight:600}
+.field-row{display:flex;gap:8px}
+.field-row .field{flex:1}
+.hint{font-size:12px;color:var(--muted);margin-top:4px}
+.sheet-actions{display:flex;gap:8px;margin-top:14px}
+.sheet-actions .btn{flex:1}
+.notice{
+  background:var(--amber-soft);border:1px solid #f3ddb4;color:#7a5410;border-radius:14px;padding:11px 12px;
+  font-size:13px;margin-bottom:12px;
+}
+.notice b{display:block;font-size:14px;margin-bottom:2px}
+.month-nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.month-nav .m{font-weight:800;font-size:17px}
+.day-group{margin-bottom:6px}
+.day-head{font-size:13px;font-weight:700;color:var(--muted);margin:12px 4px 6px}
+.pay-row{display:flex;justify-content:space-between;font-size:13px;padding:6px 2px;border-top:1px dashed var(--line)}
+.back{background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:10px;padding:6px 10px;font-size:14px;font-weight:700;cursor:pointer}
+.link{color:var(--teal);text-decoration:none;font-weight:700;font-size:13px}
+.contact-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tiny{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" id="logo">ج.م</div>
+      <h1 id="title">أقساطي</h1>
+    </div>
+    <button class="icon-btn" id="btnSettings" aria-label="الإعدادات">⚙</button>
+  </header>
+  <main id="main"></main>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-view="home"><span>👥</span>العملاء</button>
+    <button class="tab" data-view="month"><span>📅</span>الشهر</button>
+    <button class="tab" data-view="late"><span>⏰</span>المتأخرين</button>
+  </nav>
+</div>
+<div class="sheet-wrap hidden" id="sheetWrap"><div class="sheet" id="sheet"></div></div>
+<script src="app.js"></script>
+</body>
+</html>
