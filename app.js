@@ -224,6 +224,7 @@ function render(){
   else if(state.view === 'customers'){ title.textContent = 'العملاء'; mainEl().innerHTML = viewCustomers(); }
   else if(state.view === 'month'){ title.textContent = 'مستحق الشهر'; mainEl().innerHTML = viewMonth(); }
   else if(state.view === 'late'){ title.textContent = 'المتأخرين'; mainEl().innerHTML = viewLate(); }
+  else if(state.view === 'advances'){ title.textContent = 'السلف'; mainEl().innerHTML = viewAdvances(); }
   else if(state.view === 'partners'){ title.textContent = 'أصحاب المال'; mainEl().innerHTML = viewPartners(); }
   else if(state.view === 'orders'){ title.textContent = 'طلبات قبل الشراء'; mainEl().innerHTML = viewOrders(); }
   else if(state.view === 'cash' || state.view === 'summary'){ title.textContent = 'الخزنة'; mainEl().innerHTML = viewCash(); }
@@ -371,6 +372,34 @@ function dealCard(d){
   });
   html += '<button class="btn ghost block" data-action="pay-deal" data-id="' + d.id + '" style="margin-top:10px">تسجيل دفعة</button>';
   html += '</div>';
+  return html;
+}
+
+function viewAdvances(){
+  const advs = DB.advances || [];
+  const open = advs.filter(x => !x.returned);
+  const closed = advs.filter(x => x.returned);
+  const openTotal = open.reduce((a, x) => a + num(x.amount), 0);
+  let html = '<div class="hero"><div class="hero-label">السلف اللي عليك</div>'
+    + '<div class="hero-value">' + fmt(openTotal) + ' <small>ج.م</small></div>'
+    + '<div class="hero-sub"><span>سلف مفتوحة: <b>' + open.length + '</b></span><span>اترجعت: <b>' + closed.length + '</b></span></div>'
+    + '</div>';
+  html += '<div class="notice">السلفة بتتخصم من الخزنة، ويفضل مذكّر بيه لحد ما تدوس «رجعت» فيرجع المبلغ للخزنة.</div>';
+  html += '<button class="btn primary block" data-action="new-adv" style="margin-bottom:12px">+ سلفة جديدة</button>';
+  if(!open.length){
+    html += '<div class="empty"><span class="big">💵</span>مفيش سلف مفتوحة.</div>';
+  }
+  open.forEach(x => {
+    html += '<div class="card"><div class="cust-top"><span class="cust-name">' + fmt(x.amount) + ' ج.م</span>'
+      + '<button class="mini go" data-action="return-adv" data-id="' + x.id + '">رجعت</button></div>'
+      + '<div class="cust-line">' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + ' • لسه عليك</div></div>';
+  });
+  if(closed.length){
+    html += '<div class="section-title">سلف رجعت</div>';
+    closed.slice().reverse().forEach(x => {
+      html += '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <span class="tiny">(رجعت ' + dLabel(x.returnedDate || x.date) + ')</span></span></div>';
+    });
+  }
   return html;
 }
 
@@ -1081,7 +1110,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 1.9</div>'
+    + '<div class="cust-line">الإصدار 2.0</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1263,7 +1292,11 @@ if(!state.month) state.month = monthKey(new Date());
   const tabs = document.getElementById('tabs');
   if(!tabs) return;
   tabs.innerHTML = '';
-  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['orders', '🛒', 'طلبات'], ['partners', '🤝', 'المال'], ['late', '⏰', 'المتأخرين']];
+  tabs.style.display = 'grid';
+  tabs.style.gridTemplateColumns = 'repeat(4, 1fr)';
+  tabs.style.gap = '2px';
+  document.body.style.paddingBottom = '128px';
+  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['advances', '💵', 'سلف'], ['orders', '🛒', 'طلبات'], ['partners', '🤝', 'المال'], ['late', '⏰', 'المتأخرين']];
   defs.forEach(function(d){
     const b = document.createElement('button');
     b.className = 'tab' + (d[0] === 'home' ? ' active' : '');
