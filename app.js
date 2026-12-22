@@ -1454,7 +1454,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.2</div>'
+    + '<div class="cust-line">الإصدار 3.3</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1733,7 +1733,7 @@ document.addEventListener('click', ev => {
       alert(p === 'granted' ? 'تم تفعيل الإشعارات.' : 'الإشعارات متقفلة. تقدر تفتحها من إعدادات الموبايل.');
     });
   }
-  else if(a === 'lock-on'){ closeSheet(); startSetPin('اختار كود من 4 أرقام للقفل'); }
+  else if(a === 'lock-on'){ closeSheet(); startSetPin(''); }
   else if(a === 'change-pin'){ closeSheet(); startSetPin('اختار الكود الجديد'); }
   else if(a === 'lock-off'){
     if(!confirm('إلغاء القفل؟ التطبيق هيبقى مفتوح لأي حد يمسك الموبايل.')) return;
@@ -1824,7 +1824,7 @@ function lockEl(){
 }
 function lockPadHtml(){
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
-  return '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:100%;max-width:300px;margin-top:16px">'
+  return '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:100%;max-width:300px;margin-top:16px;direction:ltr">'
     + keys.map(k => k
       ? '<button data-k="' + k + '" style="height:62px;border-radius:18px;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:24px;font-weight:700;cursor:pointer">' + k + '</button>'
       : '<span></span>').join('')
