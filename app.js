@@ -1172,7 +1172,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.4</div>'
+    + '<div class="cust-line">الإصدار 2.5</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1467,6 +1467,7 @@ render();
 checkNotifications();
 setTimeout(function(){ try{ syncPull(false); }catch(e){} }, 1500);
 window.addEventListener('online', function(){ if(DB.settings.pendingSync) syncPush(false); });
+setTimeout(function(){ if(DB.settings.pendingSync && syncConfigured()) syncPush(false); }, 4000);
 
 if('serviceWorker' in navigator && !(window.Native && window.Native.platform)){
   window.addEventListener('load', () => {
