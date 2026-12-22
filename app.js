@@ -248,6 +248,7 @@ function viewHome(){
     + '<div class="hero-value">' + fmt(t.owed) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>متأخر: <b>' + fmt(t.late) + '</b> ج.م</span><span>عملاء: <b>' + t.customers + '</b></span><span>الخزنة: <b>' + fmt(m.cash) + '</b></span></div>'
     + '</div>';
+  html += workingCard();
 
   if(soon.length){
     const names = soon.slice(0, 3).map(x => esc(x.customer.name) + ' (' + fmt(x.row.unpaid) + ')').join('، ');
@@ -396,6 +397,23 @@ function withdrawLimit(){
 
 /* ====== بضاعة الدكان ====== */
 function stockValue(){ return Math.round((DB.stock || []).reduce((a, x) => a + num(x.buy) * num(x.qty), 0)); }
+function workingMoney(){
+  const m = moneyTotals();
+  const st = stockValue();
+  return { cash: m.cash, stock: st, total: m.cash + st };
+}
+function workingCard(){
+  const w = workingMoney();
+  return '<div class="card">'
+    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك الشغالة</span><span class="badge soft">الخزنة + الدكان</span></div>'
+    + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">الخزنة (كاش)</div><div class="v">' + fmt(w.cash) + '</div></div>'
+    + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
+    + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
+    + '</div>'
+    + '<div class="tiny" style="margin-top:8px">البضاعة اللي في الدكان هي نفس فلوس شغلك بس على هيئة بضاعة، مش حساب تاني. الكاش اللي في الخزنة + قيمة اللي في الدكان = فلوسك الشغالة.</div>'
+    + '</div>';
+}
 function stockCount(){ return (DB.stock || []).reduce((a, x) => a + num(x.qty), 0); }
 
 function viewStock(){
@@ -404,6 +422,13 @@ function viewStock(){
     + '<div class="hero-value">' + fmt(stockValue()) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>عدد القطع: <b>' + stockCount() + '</b></span><span>أصناف: <b>' + items.length + '</b></span></div>'
     + '</div>';
+  const w = workingMoney();
+  html += '<div class="card"><div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك الشغالة</span></div>'
+    + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">الخزنة (كاش)</div><div class="v">' + fmt(w.cash) + '</div></div>'
+    + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
+    + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
+    + '</div></div>';
   html += '<div class="notice">دي بضاعة عندك جاهزة للبيع. لما تبيع واحدة دوس «بيع» فتنقص من العدد. الحساب ده مش بيدخل في الخزنة — الخزنة بتتحرك وقت الصفقة نفسها.</div>';
   html += '<button class="btn primary block" data-action="new-stock" style="margin-bottom:12px">+ صنف جديد</button>';
   if(!items.length){
@@ -534,6 +559,7 @@ function viewCash(){
     + '<div class="hero-value">' + fmt(m.cash) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>رأس المال: <b>' + fmt(m.capital) + '</b></span><span>محصّل: <b>' + fmt(m.collected) + '</b></span><span>مشتريات: <b>' + fmt(m.purchases) + '</b></span></div>'
     + '</div>';
+  html += workingCard();
   html += '<div class="card">'
     + '<div class="money-row" style="margin-top:0">'
     + '<div class="money-box hi"><div class="k">الباقي عند العملاء</div><div class="v">' + fmt(m.owed) + '</div></div>'
@@ -1295,7 +1321,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.7</div>'
+    + '<div class="cust-line">الإصدار 2.8</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
