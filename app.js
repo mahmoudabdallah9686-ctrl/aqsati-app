@@ -287,16 +287,23 @@ function viewHome(){
   return html;
 }
 
+function customerTouchMs(c){
+  if(!c) return 0;
+  if(num(c.updatedAt) > 0) return num(c.updatedAt);
+  const t = Date.parse(c.createdAt || '');
+  return isNaN(t) ? 0 : t;
+}
+function touchCustomer(cid){
+  const c = getCustomer(cid);
+  if(!c) return;
+  c.updatedAt = Date.now();
+}
 function viewCustomers(){
   const q = state.query.trim().toLowerCase();
   const list = DB.customers
     .filter(c => !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q))
     .slice()
-    .sort((a, b) => {
-      const sa = customerSummary(a.id), sb = customerSummary(b.id);
-      if(sa.late !== sb.late) return sb.late - sa.late;
-      return sb.remaining - sa.remaining;
-    });
+    .sort((a, b) => customerTouchMs(b) - customerTouchMs(a));
   let html = '<div class="search-row"><input id="searchBox" type="search" placeholder="دوّر على عميل بالاسم أو الرقم" value="' + esc(state.query) + '"><button class="btn primary" data-action="new-customer">+ عميل</button></div>';
   if(!DB.customers.length){
     html += '<div class="empty"><span class="big">🧾</span>لسه مفيش عملاء.<br>اضغط «+ عميل» وابدأ تسجل أول واحد.</div>';
@@ -617,6 +624,7 @@ function sellStockSheet(id){
       const marginUnit = num(x.sell) > 0 ? r2(num(x.sell) - cost) : 0;
       if(marginUnit > 0) deal.myMargin = r2(marginUnit * q);
       DB.deals.push(deal);
+      touchCustomer(cid);
       sale.dealId = deal.id;
     }else{
       sale.profit = r2(price - c);
@@ -1250,6 +1258,7 @@ function dealSheet(cid, opts){
       }
     }
     DB.deals.push(deal);
+    touchCustomer(cid);
     saveDB(); closeSheet(); render();
   });
 }
@@ -1373,6 +1382,8 @@ function paySheet(dealId, instId){
     const amount = num(document.getElementById('pAmount').value);
     if(amount <= 0) return;
     DB.payments.push({ id: uid(), dealId: dealId, amount: r2(amount), date: document.getElementById('pDate').value || todayISO(), note: document.getElementById('pNote').value.trim() });
+    const payDeal = DB.deals.find(x => x.id === dealId);
+    if(payDeal) touchCustomer(payDeal.customerId);
     saveDB(); closeSheet(); render();
   });
 }
@@ -1463,7 +1474,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.4</div>'
+    + '<div class="cust-line">الإصدار 3.5</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
