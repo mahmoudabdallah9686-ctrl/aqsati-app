@@ -7,7 +7,7 @@ const ORD = ['الأول','الثاني','الثالث','الرابع','الخا
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -23,6 +23,8 @@ function loadDB(){
       DB.payments = Array.isArray(d.payments) ? d.payments : [];
       DB.advances = Array.isArray(d.advances) ? d.advances : [];
       DB.orders = Array.isArray(d.orders) ? d.orders : [];
+      DB.partners = Array.isArray(d.partners) ? d.partners : [];
+      DB.settlements = Array.isArray(d.settlements) ? d.settlements : [];
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -140,14 +142,16 @@ function moneyTotals(){
   const capital = num(DB.settings.capital);
   const adj = num(DB.settings.cashAdjust);
   const openAdv = (DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
+  const payouts = (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0);
   return {
     advances: Math.round(openAdv),
+    payouts: Math.round(payouts),
     owed: Math.round(owed),
     collected: Math.round(collected),
     purchases: Math.round(purchases),
     capital: Math.round(capital),
     adj: Math.round(adj),
-    cash: Math.round(capital + collected - purchases + adj - openAdv)
+    cash: Math.round(capital + collected - purchases + adj - openAdv - payouts)
   };
 }
 
@@ -210,6 +214,7 @@ function render(){
   else if(state.view === 'customers'){ title.textContent = 'العملاء'; mainEl().innerHTML = viewCustomers(); }
   else if(state.view === 'month'){ title.textContent = 'مستحق الشهر'; mainEl().innerHTML = viewMonth(); }
   else if(state.view === 'late'){ title.textContent = 'المتأخرين'; mainEl().innerHTML = viewLate(); }
+  else if(state.view === 'partners'){ title.textContent = 'أصحاب المال'; mainEl().innerHTML = viewPartners(); }
   else if(state.view === 'orders'){ title.textContent = 'طلبات قبل الشراء'; mainEl().innerHTML = viewOrders(); }
   else if(state.view === 'cash' || state.view === 'summary'){ title.textContent = 'الخزنة'; mainEl().innerHTML = viewCash(); }
   else if(state.view === 'customer'){ const c = getCustomer(state.customerId); title.textContent = c ? c.name : 'عميل'; mainEl().innerHTML = c ? viewCustomer(c) : viewHome(); }
@@ -572,6 +577,131 @@ function orderBuySheet(orderId){
   });
 }
 
+/* ====== أصحاب المال ====== */
+function realizedProfit(fromISO, toISO){
+  let total = 0;
+  DB.deals.forEach(d => {
+    const dealTotal = num(d.total);
+    const dealProfit = r2(dealTotal - num(d.buy));
+    if(dealTotal <= 0 || dealProfit <= 0) return;
+    const created = d.createdAt || '';
+    if(created >= fromISO && created <= toISO) total += dealProfit * (num(d.down) / dealTotal);
+    paymentsOf(d.id).forEach(p => {
+      if((p.date || '') >= fromISO && (p.date || '') <= toISO) total += dealProfit * (num(p.amount) / dealTotal);
+    });
+  });
+  return r2(total);
+}
+function partnerDue(p){
+  const from = p.cycleStart || '2000-01-01';
+  return r2(realizedProfit(from, todayISO()) * (num(p.pct) / 100));
+}
+function partnerNextCycle(p){
+  return addMonths(p.cycleStart || todayISO(), 6);
+}
+function lastSettlement(p){
+  const list = (DB.settlements || []).filter(x => x.partnerId === p.id).sort((a, b) => (a.date < b.date ? 1 : -1));
+  return list[0] || null;
+}
+
+function viewPartners(){
+  const ps = DB.partners || [];
+  const money = ps.reduce((a, p) => a + num(p.amount), 0);
+  let html = '<div class="hero"><div class="hero-label">فلوس أصحاب المال</div>'
+    + '<div class="hero-value">' + fmt(money) + ' <small>ج.م</small></div>'
+    + '<div class="hero-sub"><span>عددهم: <b>' + ps.length + '</b></span><span>التصفية كل ٦ شهور</span></div>'
+    + '</div>';
+  html += '<div class="card"><div class="cust-top"><span class="cust-name" style="font-size:16px">إزاي بنحسب الربح</span></div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">ربح كل صفقة = الإجمالي − سعر الشراء.<br>'
+    + 'الربح المتحقق من الصفقة = ربحها × (اللي اتحصّل منها ÷ إجماليها).<br>'
+    + 'نصيب صاحب المال = مجموع الربح المتحقق في الدورة × نسبته.</div></div>';
+  html += '<button class="btn primary block" data-action="new-partner" style="margin-bottom:12px">+ صاحب مال جديد</button>';
+  if(!ps.length){
+    html += '<div class="empty"><span class="big">🤝</span>مفيش أصحاب مال مسجلين.</div>';
+    return html;
+  }
+  ps.forEach(p => {
+    const due = partnerDue(p);
+    const last = lastSettlement(p);
+    html += '<div class="card">'
+      + '<div class="cust-top"><span class="cust-name">' + esc(p.name) + '</span><span class="badge soft">' + (num(p.pct) || 0) + '%</span></div>'
+      + '<div class="cust-line">فلوسه: <b>' + fmt(p.amount) + '</b> ج.م • بدأ الدورة ' + dLabel(p.cycleStart) + '</div>'
+      + '<div class="money-row">'
+      + '<div class="money-box hi"><div class="k">المستحق دلوقتي</div><div class="v">' + fmt(due) + '</div></div>'
+      + '<div class="money-box"><div class="k">آخر تصفية</div><div class="v">' + (last ? fmt(last.amount) : '—') + '</div></div>'
+      + '</div>'
+      + '<div class="cust-line" style="margin-top:8px">التصفية الجاية: <b>' + dLabel(partnerNextCycle(p)) + '</b>'
+      + (last ? ' • آخر تصفية ' + dLabel(last.date) : '') + '</div>'
+      + '<div class="sheet-actions" style="margin-top:10px">'
+      + '<button class="btn primary" data-action="settle-partner" data-id="' + p.id + '">صرفت</button>'
+      + '<button class="btn ghost" data-action="edit-partner" data-id="' + p.id + '">تعديل</button>'
+      + '</div></div>';
+  });
+  const all = (DB.settlements || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8);
+  if(all.length){
+    html += '<div class="section-title">آخر التصفيات</div>';
+    all.forEach(x => {
+      const p = (DB.partners || []).find(y => y.id === x.partnerId);
+      html += '<div class="pay-row"><span>' + esc(p ? p.name : '') + ' — ' + dLabel(x.date) + '</span><span><b>' + fmt(x.amount) + '</b> ج.م</span></div>';
+    });
+  }
+  return html;
+}
+
+function partnerSheet(id){
+  const p = id ? (DB.partners || []).find(x => x.id === id) : null;
+  openSheet('<h2>' + (p ? 'تعديل صاحب المال' : 'صاحب مال جديد') + '</h2>'
+    + '<form id="fPartner">'
+    + '<div class="field"><label>الاسم</label><input id="ptName" required value="' + esc(p ? p.name : '') + '"></div>'
+    + '<div class="field-row">'
+    + '<div class="field"><label>المبلغ</label><input id="ptAmount" type="number" inputmode="decimal" step="0.01" value="' + (p ? p.amount : '') + '"></div>'
+    + '<div class="field"><label>النسبة %</label><input id="ptPct" type="number" inputmode="decimal" step="0.1" value="' + (p ? p.pct : 25) + '"></div>'
+    + '</div>'
+    + '<div class="field"><label>تاريخ بداية الدورة</label><input id="ptStart" type="date" value="' + (p ? p.cycleStart : todayISO()) + '"></div>'
+    + '<div class="hint">الدورة ٦ شهور من تاريخ البداية، والتصفية بتعيد الدورة من يوم التصفية.</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
+    + (p ? '<button type="button" class="btn danger block" data-action="del-partner" data-id="' + p.id + '" style="margin-top:8px">حذف</button>' : '')
+    + '</form>');
+  document.getElementById('fPartner').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const name = document.getElementById('ptName').value.trim();
+    if(!name) return;
+    const data = {
+      name: name,
+      amount: r2(num(document.getElementById('ptAmount').value)),
+      pct: num(document.getElementById('ptPct').value),
+      cycleStart: document.getElementById('ptStart').value || todayISO()
+    };
+    if(p) Object.assign(p, data);
+    else DB.partners.push(Object.assign({ id: uid() }, data));
+    saveDB(); closeSheet(); render();
+  });
+}
+
+function settleSheet(id){
+  const p = (DB.partners || []).find(x => x.id === id);
+  if(!p) return;
+  const due = partnerDue(p);
+  const from = p.cycleStart || '2000-01-01';
+  const profit = realizedProfit(from, todayISO());
+  openSheet('<h2>تصفية — ' + esc(p.name) + '</h2>'
+    + '<div class="notice">الربح المتحقق في الدورة: <b>' + fmt(profit) + '</b> ج.م<br>نصيبه (' + (num(p.pct) || 0) + '%): <b>' + fmt(due) + '</b> ج.م</div>'
+    + '<form id="fSettle">'
+    + '<div class="field"><label>المبلغ اللي هتصرفه</label><input id="stAmt" type="number" inputmode="decimal" step="0.01" value="' + due + '"></div>'
+    + '<div class="field"><label>التاريخ</label><input id="stDate" type="date" value="' + todayISO() + '"></div>'
+    + '<div class="hint">المبلغ بيتخصم من الخزنة، والدورة الجديدة بتبدأ من تاريخ التصفية.</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">تم الصرف</button></div>'
+    + '</form>');
+  document.getElementById('fSettle').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const amt = r2(num(document.getElementById('stAmt').value));
+    const date = document.getElementById('stDate').value || todayISO();
+    DB.settlements.push({ id: uid(), partnerId: p.id, amount: amt, date: date, periodStart: from, periodEnd: date, profit: profit });
+    p.cycleStart = date;
+    saveDB(); closeSheet(); render();
+  });
+}
+
 function viewMonth(){
   const mk = state.month;
   const d = parseISO(mk + '-01');
@@ -919,7 +1049,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -934,7 +1064,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 1.6</div>'
+    + '<div class="cust-line">الإصدار 1.7</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1004,6 +1134,14 @@ document.addEventListener('click', ev => {
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
   else if(a === 'about'){ aboutSheet(); }
+  else if(a === 'new-partner'){ partnerSheet(null); }
+  else if(a === 'edit-partner'){ partnerSheet(el.dataset.id); }
+  else if(a === 'settle-partner'){ settleSheet(el.dataset.id); }
+  else if(a === 'del-partner'){
+    if(!confirm('حذف صاحب المال ده؟')) return;
+    DB.partners = (DB.partners || []).filter(x => x.id !== el.dataset.id);
+    saveDB(); render();
+  }
   else if(a === 'new-order'){ orderSheet(); }
   else if(a === 'order-pay'){ orderPaySheet(el.dataset.id); }
   else if(a === 'order-buy'){ orderBuySheet(el.dataset.id); }
@@ -1108,7 +1246,7 @@ if(!state.month) state.month = monthKey(new Date());
   const tabs = document.getElementById('tabs');
   if(!tabs) return;
   tabs.innerHTML = '';
-  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['orders', '🛒', 'طلبات'], ['late', '⏰', 'المتأخرين']];
+  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['orders', '🛒', 'طلبات'], ['partners', '🤝', 'المال'], ['late', '⏰', 'المتأخرين']];
   defs.forEach(function(d){
     const b = document.createElement('button');
     b.className = 'tab' + (d[0] === 'home' ? ' active' : '');
