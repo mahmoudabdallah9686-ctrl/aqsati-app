@@ -1415,6 +1415,14 @@ function settingsSheet(){
     + '<button class="btn ghost block" data-action="export" style="margin-bottom:8px">تنزيل نسخة احتياطية</button>'
     + '<label class="btn ghost block" style="text-align:center;margin-bottom:8px">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="save-settings">حفظ</button><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>'
+    + '<div class="section-title">قفل التطبيق</div>'
+    + (lockOn()
+      ? '<div class="hint" style="margin-bottom:8px">القفل شغال — التطبيق بيطلب الكود كل ما تفتحه أو ترجع له.</div>'
+        + '<button class="btn ghost block" data-action="change-pin" style="margin-bottom:8px">تغيير الكود</button>'
+        + '<button class="btn ghost block" data-action="show-recovery" style="margin-bottom:8px">كود الاسترجاع</button>'
+        + '<button class="btn danger block" data-action="lock-off" style="margin-bottom:8px">إلغاء القفل</button>'
+      : '<div class="hint" style="margin-bottom:8px">مفيش قفل دلوقتي. لو عملت كود من 4 أرقام، التطبيق هيطلبه كل ما تفتحه.</div>'
+        + '<button class="btn primary block" data-action="lock-on" style="margin-bottom:8px">تفعيل القفل</button>')
     + '<div class="section-title">نسخة على السيرفر</div>'
     + '<div class="hint" style="margin-bottom:8px">لو عندك سيرفر مفعّل، البيانات بتترفع عليه أوتوماتيك وبتنزل منه على أي موبايل أو لابتوب. المفتاح بيتحفظ على الموبايل بس ومش بيتبعت جوه النسخة.' + (DB.settings.pendingSync ? '<br><b>في تعديلات مستنية تترفع أول ما النت يرجع.</b>' : '') + '</div>'
     + '<div class="field"><label>رابط السيرفر</label><input id="sSyncUrl" placeholder="https://..." value="' + esc(DB.settings.syncUrl || '') + '"></div>'
@@ -1446,7 +1454,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.1</div>'
+    + '<div class="cust-line">الإصدار 3.2</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1725,6 +1733,14 @@ document.addEventListener('click', ev => {
       alert(p === 'granted' ? 'تم تفعيل الإشعارات.' : 'الإشعارات متقفلة. تقدر تفتحها من إعدادات الموبايل.');
     });
   }
+  else if(a === 'lock-on'){ closeSheet(); startSetPin('اختار كود من 4 أرقام للقفل'); }
+  else if(a === 'change-pin'){ closeSheet(); startSetPin('اختار الكود الجديد'); }
+  else if(a === 'lock-off'){
+    if(!confirm('إلغاء القفل؟ التطبيق هيبقى مفتوح لأي حد يمسك الموبايل.')) return;
+    DB.settings.lockEnabled = false;
+    saveDB(); closeSheet(); settingsSheet();
+  }
+  else if(a === 'show-recovery'){ showRecoverySheet(); }
   else if(a === 'export'){ exportBackup(); }
 });
 
@@ -1768,3 +1784,184 @@ if('serviceWorker' in navigator && !(window.Native && window.Native.platform)){
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
   });
 }
+
+/* ====== قفل التطبيق ====== */
+function hashStr(str){
+  let h1 = 0x811c9dc5 >>> 0, h2 = 0x1000193 >>> 0;
+  for(let i = 0; i < str.length; i++){
+    const c = str.charCodeAt(i);
+    h1 = (((h1 ^ c) >>> 0) * 16777619) >>> 0;
+    h2 = (((h2 + c * (i + 1)) >>> 0) * 2654435761) >>> 0;
+  }
+  return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+}
+function pinHashOf(pin){
+  if(!DB.settings.pinSalt){
+    let s = '';
+    const a = 'abcdefghijkmnpqrstuvwxyz23456789';
+    for(let i = 0; i < 10; i++) s += a[Math.floor(Math.random() * a.length)];
+    DB.settings.pinSalt = s;
+  }
+  return hashStr('aqsati|' + DB.settings.pinSalt + '|' + pin);
+}
+function lockOn(){ return !!(DB.settings && DB.settings.pinHash && DB.settings.lockEnabled !== false); }
+function newRecoveryCode(){
+  let s = '';
+  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for(let i = 0; i < 6; i++) s += a[Math.floor(Math.random() * a.length)];
+  return s.slice(0, 3) + '-' + s.slice(3);
+}
+let lockState = { mode: 'enter', buf: '', first: '', msg: '' };
+
+function lockEl(){
+  let e = document.getElementById('lockScreen');
+  if(!e){
+    e = document.createElement('div');
+    e.id = 'lockScreen';
+    document.body.appendChild(e);
+  }
+  return e;
+}
+function lockPadHtml(){
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
+  return '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:100%;max-width:300px;margin-top:16px">'
+    + keys.map(k => k
+      ? '<button data-k="' + k + '" style="height:62px;border-radius:18px;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:24px;font-weight:700;cursor:pointer">' + k + '</button>'
+      : '<span></span>').join('')
+    + '</div>';
+}
+function paintLock(){
+  const e = lockEl();
+  const m = lockState;
+  const titles = { enter: 'أدخل الكود', set: 'اختار كود من 4 أرقام', confirm: 'كرر الكود تاني', recovery: 'كود الاسترجاع', showcode: 'كود الاسترجاع بتاعك' };
+  let html = '<div style="position:fixed;inset:0;z-index:99999;background:linear-gradient(160deg,#0f766e,#0b5c56);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;overflow:auto">';
+  if(m.mode === 'showcode'){
+    html += '<div style="font-size:40px;margin-bottom:6px">🔑</div>'
+      + '<div style="font-size:20px;font-weight:800;text-align:center">احفظ الكود ده</div>'
+      + '<div style="margin:16px 0;font-size:32px;font-weight:800;letter-spacing:3px;background:rgba(255,255,255,.16);padding:14px 22px;border-radius:16px">' + esc(DB.settings.recoveryCode || '') + '</div>'
+      + '<div style="font-size:15px;text-align:center;line-height:1.8;max-width:340px">ده كود الاسترجاع. لو نسيت كود القفل، بيه تفتح التطبيق وتعمل كود جديد — <b>من غير ما بياناتك تتمسح</b>. صوره أو اكتبه في مكان أمين.</div>'
+      + '<button data-k="done" style="margin-top:22px;background:#fff;color:#0f766e;border:0;border-radius:16px;padding:14px 34px;font-size:18px;font-weight:800;cursor:pointer">حفظته، تمام</button>'
+      + '</div>';
+    e.innerHTML = html;
+    e.onclick = lockClick;
+    return;
+  }
+  html += '<div style="font-size:40px;margin-bottom:6px">🔒</div>'
+    + '<div style="font-size:20px;font-weight:800;text-align:center">' + titles[m.mode] + '</div>';
+  if(m.msg) html += '<div style="margin-top:10px;background:rgba(0,0,0,.25);padding:8px 14px;border-radius:12px;font-size:15px;text-align:center;max-width:330px;line-height:1.7">' + m.msg + '</div>';
+  if(m.mode === 'recovery'){
+    html += '<input id="lockRecovery" placeholder="مثال: ABC-234" autocomplete="off" style="margin-top:16px;max-width:300px;text-align:center;font-size:20px;letter-spacing:2px;padding:14px;border-radius:14px;border:0">'
+      + '<button data-k="recover" style="margin-top:14px;background:#fff;color:#0f766e;border:0;border-radius:16px;padding:13px 30px;font-size:17px;font-weight:800;cursor:pointer">افتح التطبيق</button>'
+      + '<button data-k="back" style="margin-top:14px;background:none;border:0;color:#cdeae6;font-size:15px;text-decoration:underline;cursor:pointer">رجوع للكود</button>';
+  }else{
+    html += '<div style="display:flex;gap:14px;justify-content:center;margin:18px 0 2px">'
+      + [0, 1, 2, 3].map(i => '<span style="width:16px;height:16px;border-radius:50%;background:' + (i < m.buf.length ? '#fff' : 'rgba(255,255,255,.3)') + '"></span>').join('')
+      + '</div>';
+    html += lockPadHtml();
+    if(m.mode === 'enter') html += '<button data-k="forgot" style="margin-top:20px;background:none;border:0;color:#cdeae6;font-size:15px;text-decoration:underline;cursor:pointer">نسيت الكود؟</button>';
+    if(m.mode === 'set' || m.mode === 'confirm') html += '<button data-k="cancel" style="margin-top:20px;background:none;border:0;color:#cdeae6;font-size:15px;text-decoration:underline;cursor:pointer">إلغاء</button>';
+  }
+  html += '</div>';
+  e.innerHTML = html;
+  e.onclick = lockClick;
+  if(m.mode === 'recovery'){
+    const inp = document.getElementById('lockRecovery');
+    if(inp){ inp.addEventListener('keydown', ev => { if(ev.key === 'Enter') lockRecover(); }); setTimeout(() => { try{ inp.focus(); }catch(e2){} }, 200); }
+  }
+}
+function lockClick(ev){
+  const b = ev.target.closest('[data-k]');
+  if(!b) return;
+  const k = b.dataset.k;
+  if(k === 'done'){ unlockApp(); return; }
+  if(k === 'forgot'){ lockState = { mode: 'recovery', buf: '', first: '', msg: 'اكتب كود الاسترجاع اللي ظهرلك أول مرة.' }; paintLock(); return; }
+  if(k === 'back'){ lockState = { mode: 'enter', buf: '', first: '', msg: '' }; paintLock(); return; }
+  if(k === 'cancel'){ unlockApp(); return; }
+  if(k === 'recover'){ lockRecover(); return; }
+  if(k === '⌫'){ lockState.buf = lockState.buf.slice(0, -1); paintLock(); return; }
+  if(/^[0-9]$/.test(k)){
+    if(lockState.buf.length >= 4) return;
+    lockState.buf += k;
+    paintLock();
+    if(lockState.buf.length === 4) setTimeout(lockSubmit, 140);
+  }
+}
+function lockRecover(){
+  const inp = document.getElementById('lockRecovery');
+  const v = (inp && inp.value || '').trim().toUpperCase().replace(/\s/g, '');
+  const code = String(DB.settings.recoveryCode || '').toUpperCase();
+  if(code && v === code){
+    lockState = { mode: 'set', buf: '', first: '', msg: 'تمام. اختار كود جديد للقفل.' };
+  }else{
+    lockState = { mode: 'recovery', buf: '', first: '', msg: 'الكود مش صح. جرب تاني زي ما كتبته بالظبط.' };
+  }
+  paintLock();
+}
+function lockSubmit(){
+  const m = lockState;
+  const pin = m.buf;
+  if(m.mode === 'enter'){
+    if(pinHashOf(pin) === DB.settings.pinHash){
+      unlockApp();
+    }else{
+      lockState = { mode: 'enter', buf: '', first: '', msg: 'الكود غلط، جرب تاني' };
+      paintLock();
+    }
+    return;
+  }
+  if(m.mode === 'set'){
+    lockState = { mode: 'confirm', buf: '', first: pin, msg: 'كرر نفس الكود' };
+    paintLock();
+    return;
+  }
+  if(m.mode === 'confirm'){
+    if(pin === m.first){
+      DB.settings.pinHash = pinHashOf(pin);
+      DB.settings.lockEnabled = true;
+      if(!DB.settings.recoveryCode) DB.settings.recoveryCode = newRecoveryCode();
+      saveDB();
+      lockState = { mode: 'showcode', buf: '', first: '', msg: '' };
+      paintLock();
+    }else{
+      lockState = { mode: 'set', buf: '', first: '', msg: 'الكودين مش زي بعض. ابدأ من الأول.' };
+      paintLock();
+    }
+  }
+}
+function unlockApp(){
+  const e = document.getElementById('lockScreen');
+  if(e) e.remove();
+  render();
+}
+function startSetPin(msg){
+  lockState = { mode: 'set', buf: '', first: '', msg: msg || '' };
+  paintLock();
+}
+function lockApp(){
+  if(!lockOn()) return;
+  lockState = { mode: 'enter', buf: '', first: '', msg: '' };
+  paintLock();
+}
+function showRecoverySheet(){
+  openSheet('<h2>كود الاسترجاع</h2>'
+    + '<div class="card" style="text-align:center">'
+    + '<div style="font-size:28px;font-weight:800;letter-spacing:3px">' + esc(DB.settings.recoveryCode || '—') + '</div>'
+    + '</div>'
+    + '<div class="hint">لو نسيت كود القفل، اكتب الكود ده في شاشة القفل («نسيت الكود؟») وتقدر تعمل كود جديد — بياناتك مش بتتمسح.</div>'
+    + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
+}
+
+let lockHiddenAt = 0;
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState === 'hidden'){
+    lockHiddenAt = Date.now();
+  }else if(lockHiddenAt && (Date.now() - lockHiddenAt) > 3000 && lockOn()){
+    lockHiddenAt = 0;
+    lockApp();
+  }
+});
+window.addEventListener('pagehide', function(){ lockHiddenAt = Date.now(); });
+window.addEventListener('pageshow', function(){
+  if(lockHiddenAt && (Date.now() - lockHiddenAt) > 3000 && lockOn()) lockApp();
+});
+if(lockOn()) lockApp();
