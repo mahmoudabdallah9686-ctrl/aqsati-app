@@ -7,7 +7,15 @@ const ORD = ['الأول','الثاني','الثالث','الرابع','الخا
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], stock: [], cashSales: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], stock: [], cashSales: [], deleted: {}, settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+const COLLECTIONS = ['customers', 'deals', 'payments', 'advances', 'orders', 'partners', 'settlements', 'withdrawals', 'stock', 'cashSales'];
+/* إعدادات الجهاز بس — مبتطلعش في نسخة احتياطية ولا تترفع على السيرفر */
+const DEVICE_ONLY = ['syncKey', 'syncUrl', 'lastSync', 'pendingSync', 'pinHash', 'pinSalt', 'recoveryCode', 'lockEnabled', 'lastNotify'];
+function cleanSettings(st){
+  const out = Object.assign({}, st || {});
+  DEVICE_ONLY.forEach(function(k){ delete out[k]; });
+  return out;
+}
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -28,6 +36,7 @@ function loadDB(){
       DB.withdrawals = Array.isArray(d.withdrawals) ? d.withdrawals : [];
       DB.stock = Array.isArray(d.stock) ? d.stock : [];
       DB.cashSales = Array.isArray(d.cashSales) ? d.cashSales : [];
+      DB.deleted = (d.deleted && typeof d.deleted === 'object') ? d.deleted : {};
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -1438,10 +1447,10 @@ function settingsSheet(){
       try{
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
-        if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], withdrawals: d.withdrawals || [], stock: d.stock || [], cashSales: d.cashSales || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        if(!confirm('هيتم ضم بيانات الملف لبياناتك — مفيش حاجة من اللي عندك هتتمسح. نكمل؟')) return;
+        const stats = mergeRemoteInto(d);
         saveDB(); closeSheet(); state.view = 'home'; render();
-        alert('تم استرجاع النسخة.');
+        alert('تم ضم النسخة: اتضاف ' + stats.added + ' واتعدل ' + stats.updated + '.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
     };
     r.readAsText(f);
@@ -1454,7 +1463,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.3</div>'
+    + '<div class="cust-line">الإصدار 3.4</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1462,10 +1471,10 @@ function aboutSheet(){
 
 function exportBackup(){
   if(window.Native && window.Native.saveBackup){
-    window.Native.saveBackup(JSON.stringify(DB), 'aqsati-backup-' + todayISO() + '.json');
+    window.Native.saveBackup(JSON.stringify(backupPayload()), 'aqsati-backup-' + todayISO() + '.json');
     return;
   }
-  const data = JSON.stringify(DB, null, 2);
+  const data = JSON.stringify(backupPayload(), null, 2);
   const blob = new Blob([data], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1477,18 +1486,62 @@ function exportBackup(){
 /* ====== نسخة على السيرفر ====== */
 let syncTimer = null;
 function syncConfigured(){ return !!(DB.settings.syncUrl && DB.settings.syncKey); }
+let lastSigs = {}, lastIds = {};
+function sigOf(rec){
+  try{ return JSON.stringify(rec, function(k, v){ return k === 'updatedAt' ? undefined : v; }); }catch(e){ return ''; }
+}
+function syncMetaInit(){
+  lastSigs = {}; lastIds = {};
+  COLLECTIONS.forEach(function(c){
+    const arr = Array.isArray(DB[c]) ? DB[c] : [];
+    lastIds[c] = arr.map(function(r){ return r && r.id; }).filter(Boolean);
+    arr.forEach(function(r){ if(r && r.id) lastSigs[c + '|' + r.id] = sigOf(r); });
+  });
+}
+function stampChanges(){
+  const now = Date.now();
+  if(!DB.deleted || typeof DB.deleted !== 'object') DB.deleted = {};
+  COLLECTIONS.forEach(function(c){
+    if(!Array.isArray(DB[c])) DB[c] = [];
+    const curIds = DB[c].map(function(r){ return r && r.id; }).filter(Boolean);
+    const curSet = {};
+    curIds.forEach(function(id){ curSet[id] = true; });
+    (lastIds[c] || []).forEach(function(id){
+      if(!curSet[id]){
+        if(!DB.deleted[c]) DB.deleted[c] = {};
+        DB.deleted[c][id] = now;
+      }
+    });
+    DB[c].forEach(function(r){
+      if(!r || !r.id) return;
+      const key = c + '|' + r.id;
+      const sig = sigOf(r);
+      if(lastSigs[key] === undefined){ if(!r.updatedAt) r.updatedAt = now; }
+      else if(lastSigs[key] !== sig){ r.updatedAt = now; }
+      lastSigs[key] = sigOf(r);
+    });
+    lastIds[c] = curIds;
+  });
+  const cutoff = now - 180 * 86400000;
+  Object.keys(DB.deleted).forEach(function(c){
+    const m = DB.deleted[c] || {};
+    Object.keys(m).forEach(function(id){ if(!m[id] || m[id] < cutoff) delete m[id]; });
+    if(!Object.keys(m).length) delete DB.deleted[c];
+  });
+}
 function saveLocal(){
-  try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
+  try{
+    stampChanges();
+    localStorage.setItem(LS_KEY, JSON.stringify(DB));
+  }catch(e){}
+}
+function backupPayload(){
+  const clean = JSON.parse(JSON.stringify(DB));
+  clean.settings = cleanSettings(clean.settings);
+  return clean;
 }
 function syncPayload(){
-  const clean = JSON.parse(JSON.stringify(DB));
-  if(clean.settings){
-    delete clean.settings.syncKey;
-    delete clean.settings.syncUrl;
-    delete clean.settings.lastSync;
-    delete clean.settings.pendingSync;
-  }
-  return { savedAt: Date.now(), data: clean };
+  return { savedAt: Date.now(), data: backupPayload() };
 }
 function syncPush(manual){
   if(!syncConfigured()) return;
@@ -1519,26 +1572,51 @@ function scheduleSyncPush(){
   if(syncTimer) clearTimeout(syncTimer);
   syncTimer = setTimeout(function(){ syncPush(false); }, 2500);
 }
-function mergeById(localArr, remoteArr){
-  const out = Array.isArray(localArr) ? localArr.slice() : [];
-  const ids = {};
-  out.forEach(function(x){ if(x && x.id) ids[x.id] = true; });
-  (Array.isArray(remoteArr) ? remoteArr : []).forEach(function(x){
-    if(x && x.id && !ids[x.id]){ out.push(x); ids[x.id] = true; }
+function mergeRemoteInto(data){
+  const now = Date.now();
+  if(!DB.deleted || typeof DB.deleted !== 'object') DB.deleted = {};
+  const remoteDeleted = (data && data.deleted) || {};
+  const stats = { added: 0, updated: 0, removed: 0, kept: 0 };
+  COLLECTIONS.forEach(function(c){
+    if(!Array.isArray(DB[c])) DB[c] = [];
+    const localById = {};
+    DB[c].forEach(function(r){ if(r && r.id) localById[r.id] = r; });
+    const rd = remoteDeleted[c] || {};
+    Object.keys(rd).forEach(function(id){
+      const ts = rd[id] || 0;
+      if(!DB.deleted[c]) DB.deleted[c] = {};
+      if(!DB.deleted[c][id] || DB.deleted[c][id] < ts) DB.deleted[c][id] = ts;
+      const l = localById[id];
+      if(l && ts >= (l.updatedAt || 0)){
+        DB[c] = DB[c].filter(function(r){ return !(r && r.id === id); });
+        delete localById[id];
+        stats.removed++;
+      }
+    });
+    const arr = Array.isArray(data && data[c]) ? data[c] : [];
+    arr.forEach(function(r){
+      if(!r || !r.id) return;
+      const dead = (DB.deleted[c] || {})[r.id] || 0;
+      if(dead && dead >= (r.updatedAt || 0)){ stats.kept++; return; }
+      const l = localById[r.id];
+      if(!l){ DB[c].push(r); stats.added++; return; }
+      if((r.updatedAt || 0) > (l.updatedAt || 0)){ Object.assign(l, r); stats.updated++; }
+      else stats.kept++;
+    });
   });
-  return out;
+  DB.settings = Object.assign({}, defaultDB().settings, cleanSettings(data && data.settings), DB.settings);
+  DB.settings.lastSync = now;
+  DB.settings.pendingSync = false;
+  syncMetaInit();
+  saveLocal();
+  return stats;
 }
 function applyRemote(data, savedAt){
-  const merged = JSON.parse(JSON.stringify(DB));
-  ['customers','deals','payments','advances','orders','partners','settlements','withdrawals','stock','cashSales'].forEach(function(k){
-    merged[k] = mergeById(DB[k], data[k]);
-  });
-  merged.settings = Object.assign({}, defaultDB().settings, data.settings || {}, DB.settings);
-  merged.settings.lastSync = savedAt || Date.now();
-  merged.settings.pendingSync = false;
-  DB = merged;
+  const stats = mergeRemoteInto(data);
+  if(savedAt) DB.settings.lastSync = savedAt;
   saveLocal();
   render();
+  return stats;
 }
 function syncPull(manual){
   if(!syncConfigured()) return;
@@ -1551,7 +1629,7 @@ function syncPull(manual){
       const localAt = DB.settings.lastSync || 0;
       if(!manual && remoteAt <= localAt) return;
       const when = remoteAt ? new Date(remoteAt).toLocaleString('ar-EG') : '';
-      if(!confirm('في نسخة على السيرفر (' + when + '). هنزّلها وأضم اللي مش موجود عندك — مش هيمسح حاجة من اللي عندك. نكمل؟')) return;
+      if(!confirm('في نسخة على السيرفر (' + when + '). هنزّلها وأضمّها ببياناتك: الجديد بيتضاف، والتعديل الأحدث بيكسب، واللي اتمسح عندك مش بيرجع. نكمل؟')) return;
       applyRemote(res.data, remoteAt);
       alert('تم تنزيل النسخة وضمها.');
     })
@@ -1755,6 +1833,7 @@ document.getElementById('btnSettings').addEventListener('click', settingsSheet);
 
 /* ====== بدء التشغيل ====== */
 loadDB();
+syncMetaInit();
 if(!state.month) state.month = monthKey(new Date());
 (function buildTabs(){
   const tabs = document.getElementById('tabs');
