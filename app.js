@@ -260,6 +260,7 @@ function viewHome(){
     + '<div class="hero-sub"><span>متأخر: <b>' + fmt(t.late) + '</b> ج.م</span><span>عملاء: <b>' + t.customers + '</b></span><span>الخزنة: <b>' + fmt(m.cash) + '</b></span></div>'
     + '</div>';
   html += workingCard();
+  html += cashShortfallHtml();
 
   if(soon.length){
     const names = soon.slice(0, 3).map(x => esc(x.customer.name) + ' (' + fmt(x.row.unpaid) + ')').join('، ');
@@ -426,6 +427,18 @@ function workingMoney(){
   const st = stockValue();
   const adv = openAdvancesTotal();
   return { cash: m.cash, stock: st, advances: adv, total: r2(m.cash + st + adv) };
+}
+function cashShortfallHtml(){
+  const m = moneyTotals();
+  if(num(m.cash) >= 0) return '';
+  const adv = openAdvancesTotal();
+  const w = workingMoney();
+  return '<div class="notice" style="border-right:4px solid #c0392b">'
+    + '<b>الخزنة بالسالب (' + fmt(m.cash) + ' ج.م) — وده مش خطأ.</b><br>'
+    + 'سببها إن السلف اللي بره (' + fmt(adv) + ' ج.م) أكتر من الكاش اللي في إيدك. الفلوس مش ضايعة، هي مع الناس وهترجع. '
+    + 'فلوسك كلها = الخزنة + الدكان + السلف = <b>' + fmt(w.total) + '</b> ج.م. '
+    + 'ولو سلفة منهم مش هترجع خلاص، امسحها من تاب «سلف» عشان الأرقام تفضل صح.'
+    + '</div>';
 }
 function workingCard(){
   const w = workingMoney();
@@ -693,6 +706,7 @@ function viewCash(){
     + '<div class="hero-value">' + fmt(m.cash) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>رأس المال: <b>' + fmt(m.capital) + '</b></span><span>محصّل: <b>' + fmt(m.collected) + '</b></span><span>مشتريات: <b>' + fmt(m.purchases) + '</b></span></div>'
     + '</div>';
+  html += cashShortfallHtml();
   html += workingCard();
   html += '<div class="card">'
     + '<div class="money-row" style="margin-top:0">'
@@ -1496,7 +1510,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.7</div>'
+    + '<div class="cust-line">الإصدار 3.8</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
