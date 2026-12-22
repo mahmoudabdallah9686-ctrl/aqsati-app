@@ -7,7 +7,7 @@ const ORD = ['الأول','الثاني','الثالث','الرابع','الخا
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -25,6 +25,7 @@ function loadDB(){
       DB.orders = Array.isArray(d.orders) ? d.orders : [];
       DB.partners = Array.isArray(d.partners) ? d.partners : [];
       DB.settlements = Array.isArray(d.settlements) ? d.settlements : [];
+      DB.withdrawals = Array.isArray(d.withdrawals) ? d.withdrawals : [];
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -153,15 +154,17 @@ function moneyTotals(){
   const adj = num(DB.settings.cashAdjust);
   const openAdv = (DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
   const payouts = (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0);
+  const withdrawn = (DB.withdrawals || []).reduce((a, x) => a + num(x.amount), 0);
   return {
     advances: Math.round(openAdv),
     payouts: Math.round(payouts),
+    withdrawn: Math.round(withdrawn),
     owed: Math.round(owed),
     collected: Math.round(collected),
     purchases: Math.round(purchases),
     capital: Math.round(capital),
     adj: Math.round(adj),
-    cash: Math.round(capital + collected - purchases + adj - openAdv - payouts)
+    cash: Math.round(capital + collected - purchases + adj - openAdv - payouts - withdrawn)
   };
 }
 
@@ -375,7 +378,28 @@ function dealCard(d){
   return html;
 }
 
+function totalRealizedProfit(){ return realizedProfit('2000-01-01', todayISO()); }
+function profitWithdrawn(){ return (DB.withdrawals || []).reduce((a, x) => a + num(x.amount), 0); }
+function partnerPaidTotal(){ return (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0); }
+function profitAvailable(){
+  return r2(totalRealizedProfit() - partnerPaidTotal() - profitWithdrawn());
+}
+
 function viewAdvances(){
+  const realized = totalRealizedProfit();
+  const avail = profitAvailable();
+  const wds = (DB.withdrawals || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  html += '<div class="card">'
+    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">أرباحي</span>'
+    + '<button class="mini go" data-action="withdraw-profit">سحب أرباح</button></div>'
+    + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">الربح المتحقق</div><div class="v">' + fmt(realized) + '</div></div>'
+    + '<div class="money-box"><div class="k">اتسحب</div><div class="v">' + fmt(profitWithdrawn()) + '</div></div>'
+    + '<div class="money-box hi"><div class="k">متاح للسحب</div><div class="v">' + fmt(avail) + '</div></div>'
+    + '</div>'
+    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال اللي اتصرف − اللي سحبته. رأس المال مش داخل في الحساب ومش بيتلمس.</div>'
+    + (wds.length ? '<div class="section-title" style="margin:10px 0 4px">سحوبات سابقة</div>' + wds.slice(0, 8).map(x => '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <button class="mini ghost" data-action="del-withdraw" data-id="' + x.id + '">✕</button></span></div>').join('') : '')
+    + '</div>';
   const advs = DB.advances || [];
   const open = advs.filter(x => !x.returned);
   const closed = advs.filter(x => x.returned);
@@ -938,6 +962,28 @@ function dealSheet(cid){
   });
 }
 
+function withdrawSheet(){
+  const avail = profitAvailable();
+  openSheet('<h2>سحب أرباح</h2>'
+    + '<form id="fWd">'
+    + '<div class="notice">المتاح للسحب دلوقتي: <b>' + fmt(avail) + '</b> ج.م<br>بيتخصم من الربح بس — رأس المال مش بيتلمس.</div>'
+    + '<div class="field"><label>المبلغ</label><input id="wdAmt" type="number" inputmode="decimal" step="0.01" value="' + (avail > 0 ? avail : '') + '"></div>'
+    + '<div class="field"><label>التاريخ</label><input id="wdDate" type="date" value="' + todayISO() + '"></div>'
+    + '<div class="field"><label>ملاحظة (اختياري)</label><input id="wdNote" placeholder="مثال: سحبت أرباح الشهر"></div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">سحب</button></div>'
+    + '</form>');
+  document.getElementById('fWd').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const amt = r2(num(document.getElementById('wdAmt').value));
+    if(amt <= 0) return;
+    if(amt > avail + 0.5){
+      if(!confirm('المبلغ أكبر من المتاح (' + fmt(avail) + ' ج.م). أسجله برضه؟')) return;
+    }
+    DB.withdrawals.push({ id: uid(), amount: amt, date: document.getElementById('wdDate').value || todayISO(), note: document.getElementById('wdNote').value.trim() });
+    saveDB(); closeSheet(); render();
+  });
+}
+
 function advanceSheet(){
   openSheet('<h2>سلفة جديدة</h2>'
     + '<form id="fAdv">'
@@ -1100,7 +1146,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], withdrawals: d.withdrawals || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -1115,7 +1161,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.1</div>'
+    + '<div class="cust-line">الإصدار 2.2</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1241,6 +1287,12 @@ document.addEventListener('click', ev => {
   else if(a === 'del-order'){
     if(!confirm('حذف الطلب ده؟')) return;
     DB.orders = (DB.orders || []).filter(x => x.id !== el.dataset.id);
+    saveDB(); render();
+  }
+  else if(a === 'withdraw-profit'){ withdrawSheet(); }
+  else if(a === 'del-withdraw'){
+    if(!confirm('حذف السحب ده؟')) return;
+    DB.withdrawals = (DB.withdrawals || []).filter(x => x.id !== el.dataset.id);
     saveDB(); render();
   }
   else if(a === 'new-adv'){ advanceSheet(); }
