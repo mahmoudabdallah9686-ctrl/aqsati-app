@@ -7,7 +7,7 @@ const ORD = ['الأول','الثاني','الثالث','الرابع','الخا
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], stock: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], stock: [], cashSales: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -27,6 +27,7 @@ function loadDB(){
       DB.settlements = Array.isArray(d.settlements) ? d.settlements : [];
       DB.withdrawals = Array.isArray(d.withdrawals) ? d.withdrawals : [];
       DB.stock = Array.isArray(d.stock) ? d.stock : [];
+      DB.cashSales = Array.isArray(d.cashSales) ? d.cashSales : [];
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -156,16 +157,19 @@ function moneyTotals(){
   const openAdv = (DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
   const payouts = (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0);
   const withdrawn = (DB.withdrawals || []).reduce((a, x) => a + num(x.amount), 0);
+  const cashSales = cashSalesTotal();
+  const cashSalesCost = r2((DB.cashSales || []).reduce((a, x) => a + num(x.cost), 0));
   return {
     advances: Math.round(openAdv),
     payouts: Math.round(payouts),
     withdrawn: Math.round(withdrawn),
     owed: Math.round(owed),
     collected: Math.round(collected),
-    purchases: Math.round(purchases),
+    purchases: Math.round(purchases + cashSalesCost),
     capital: Math.round(capital),
     adj: Math.round(adj),
-    cash: Math.round(capital + collected - purchases + adj - openAdv - payouts - withdrawn)
+    cashSales: Math.round(cashSales),
+    cash: Math.round(capital + collected - purchases - cashSalesCost + adj - openAdv - payouts - withdrawn + cashSales)
   };
 }
 
@@ -396,7 +400,10 @@ function withdrawLimit(){
 }
 
 /* ====== بضاعة الدكان ====== */
-function stockValue(){ return Math.round((DB.stock || []).reduce((a, x) => a + num(x.buy) * num(x.qty), 0)); }
+function stockCost(x){ return r2(num(x.buy) + num(x.extra)); }
+function stockValue(){ return Math.round((DB.stock || []).reduce((a, x) => a + stockCost(x) * num(x.qty), 0)); }
+function cashSalesTotal(){ return r2((DB.cashSales || []).reduce((a, x) => a + num(x.price), 0)); }
+function cashSalesProfit(){ return r2((DB.cashSales || []).reduce((a, x) => a + num(x.profit), 0)); }
 function workingMoney(){
   const m = moneyTotals();
   const st = stockValue();
@@ -429,24 +436,34 @@ function viewStock(){
     + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
     + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
     + '</div></div>';
-  html += '<div class="notice">دي بضاعة عندك جاهزة للبيع. لما تبيع واحدة دوس «بيع» فتنقص من العدد. الحساب ده مش بيدخل في الخزنة — الخزنة بتتحرك وقت الصفقة نفسها.</div>';
+  html += '<div class="notice">دي بضاعة عندك جاهزة للبيع. دوس «بيع» واختار كاش ولا تقسيط، واكتب السعر اللي اتفقت عليه — والكمية تنقص لوحدها. البيع الكاش بيدخل الخزنة على طول، والتقسيط بيفتح صفقة على العميل.</div>';
   html += '<button class="btn primary block" data-action="new-stock" style="margin-bottom:12px">+ صنف جديد</button>';
   if(!items.length){
     html += '<div class="empty"><span class="big">🏬</span>مفيش بضاعة مسجلة.</div>';
     return html;
   }
+  const cs = (DB.cashSales || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  if(cs.length){
+    html += '<div class="section-title">بيع كاش</div>';
+    cs.slice(0, 12).forEach(s2 => {
+      html += '<div class="pay-row"><span>' + dLabel(s2.date) + ' — ' + esc(s2.name) + (num(s2.qty) > 1 ? ' ×' + num(s2.qty) : '') + '</span>'
+        + '<span><b>' + fmt(s2.price) + '</b> ج.م <span class="tiny">(مكسب ' + fmt(s2.profit) + ')</span> '
+        + '<button class="mini ghost" data-action="del-cash-sale" data-id="' + s2.id + '">✕</button></span></div>';
+    });
+  }
   items.forEach(x => {
     const qty = num(x.qty);
-    const total = r2(num(x.buy) * qty);
+    const total = r2(stockCost(x) * qty);
     html += '<div class="card">'
       + '<div class="cust-top"><span class="cust-name">' + esc(x.name) + '</span>'
       + (qty <= 0 ? '<span class="badge">خلص</span>' : '<span class="badge soft">' + qty + ' قطعة</span>') + '</div>'
       + '<div class="money-row">'
-      + '<div class="money-box"><div class="k">سعر الشراء</div><div class="v">' + fmt(x.buy) + '</div></div>'
-      + '<div class="money-box"><div class="k">سعر البيع</div><div class="v">' + (num(x.sell) > 0 ? fmt(x.sell) : '—') + '</div></div>'
-      + '<div class="money-box hi"><div class="k">مكسب القطعة</div><div class="v">' + (num(x.sell) > 0 ? fmt(r2(num(x.sell) - num(x.buy))) : '—') + '</div></div>'
+      + '<div class="money-box"><div class="k">شراء + مصاريف</div><div class="v">' + fmt(x.buy) + (num(x.extra) > 0 ? ' + ' + fmt(x.extra) : '') + '</div></div>'
+      + '<div class="money-box"><div class="k">التكلفة</div><div class="v">' + fmt(stockCost(x)) + '</div></div>'
+      + '<div class="money-box hi"><div class="k">البيع المبدئي</div><div class="v">' + (num(x.sell) > 0 ? fmt(x.sell) : '—') + '</div></div>'
       + '</div>'
-      + '<div class="cust-line" style="margin-top:6px">' + qty + ' × ' + fmt(x.buy) + ' = <b>' + fmt(total) + '</b> ج.م مركونة في الصنف ده</div>'
+      + '<div class="cust-line" style="margin-top:6px">' + qty + ' × ' + fmt(stockCost(x)) + ' = <b>' + fmt(total) + '</b> ج.م مركونة في الصنف ده'
+      + (num(x.sell) > 0 ? ' • مكسب القطعة لو بيع بالمبدئي ' + fmt(r2(num(x.sell) - stockCost(x))) : '') + '</div>'
       + (x.note ? '<div class="cust-line" style="margin-top:6px">' + esc(x.note) + '</div>' : '')
       + '<div class="sheet-actions" style="margin-top:10px">'
       + '<button class="btn primary" data-action="sell-stock" data-id="' + x.id + '">بيع</button>'
@@ -463,9 +480,13 @@ function stockSheet(id){
     + '<div class="field"><label>اسم الصنف</label><input id="stName" required value="' + esc(x ? x.name : '') + '" placeholder="مثال: بوتاجاز 5 شعله"></div>'
     + '<div class="field-row">'
     + '<div class="field"><label>سعر الشراء</label><input id="stBuy" type="number" inputmode="decimal" step="0.01" value="' + (x ? x.buy : '') + '" placeholder="0"></div>'
-    + '<div class="field"><label>سعر البيع</label><input id="stSell" type="number" inputmode="decimal" step="0.01" value="' + (x ? (num(x.sell) > 0 ? x.sell : '') : '') + '" placeholder="0"></div>'
+    + '<div class="field"><label>مصاريف نقل/بنزين</label><input id="stExtra" type="number" inputmode="decimal" step="0.01" value="' + (x ? (num(x.extra) > 0 ? x.extra : '') : '') + '" placeholder="0"></div>'
     + '</div>'
+    + '<div class="field-row">'
+    + '<div class="field"><label>سعر البيع المبدئي</label><input id="stSell" type="number" inputmode="decimal" step="0.01" value="' + (x ? (num(x.sell) > 0 ? x.sell : '') : '') + '" placeholder="اقتراح بس"></div>'
     + '<div class="field"><label>الكمية</label><input id="stQty" type="number" inputmode="numeric" min="0" value="' + (x ? x.qty : 1) + '"></div>'
+    + '</div>'
+    + '<div class="hint">سعر البيع ده اقتراح بس — السعر النهائي بتكتبه وقت البيع. التكلفة = سعر الشراء + المصاريف.</div>'
     + '<div class="field"><label>ملاحظة (اختياري)</label><input id="stNote" value="' + esc(x ? x.note : '') + '" placeholder="مثال: في المخزن فوق"></div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
     + (x ? '<button type="button" class="btn danger block" data-action="del-stock" data-id="' + x.id + '" style="margin-top:8px">حذف الصنف</button>' : '')
@@ -477,6 +498,7 @@ function stockSheet(id){
     const data = {
       name: name,
       buy: r2(num(document.getElementById('stBuy').value)),
+      extra: r2(num(document.getElementById('stExtra').value)),
       sell: r2(num(document.getElementById('stSell').value)),
       qty: Math.max(0, Math.round(num(document.getElementById('stQty').value))),
       note: document.getElementById('stNote').value.trim()
@@ -493,33 +515,108 @@ function sellStockSheet(id){
   if(num(x.qty) <= 0){ alert('الصنف ده خلص من الدكان'); return; }
   const opts = DB.customers.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'))
     .map(c => '<option value="' + c.id + '">' + esc(c.name) + (c.phone ? ' — ' + esc(c.phone) : '') + '</option>').join('');
-  openSheet('<h2>بيع بالتقسيط — ' + esc(x.name) + '</h2>'
+  const cost = stockCost(x);
+  openSheet('<h2>بيع — ' + esc(x.name) + '</h2>'
     + '<form id="fSell">'
-    + '<div class="hint" style="margin-bottom:8px">المتاح في الدكان: <b>' + num(x.qty) + '</b> قطعة'
-    + (num(x.sell) > 0 ? ' • سعر البيع: <b>' + fmt(x.sell) + '</b> ج.م' : '') + '</div>'
-    + '<div class="field"><label>العميل</label><select id="slCust"><option value="">— عميل جديد —</option>' + opts + '</select></div>'
-    + '<div class="field"><label>اسم العميل الجديد (لو مش موجود فوق)</label><input id="slName" placeholder="اسم العميل"></div>'
+    + '<div class="hint" style="margin-bottom:8px">المتاح: <b>' + num(x.qty) + '</b> قطعة • تكلفتك للقطعة: <b>' + fmt(cost) + '</b> ج.م</div>'
+    + '<div class="field-row">'
+    + '<button type="button" id="slCash" class="btn primary" style="flex:1">كاش</button>'
+    + '<button type="button" id="slInst" class="btn ghost" style="flex:1">تقسيط</button>'
+    + '</div>'
+    + '<div class="field-row">'
     + '<div class="field"><label>الكمية</label><input id="slQty" type="number" inputmode="numeric" min="1" max="' + num(x.qty) + '" value="1"></div>'
-    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">التالي: تفاصيل التقسيط</button></div>'
+    + '<div class="field"><label>السعر للقطعة (اللي اتفقت عليه)</label><input id="slPrice" type="number" inputmode="decimal" step="0.01" value="' + (num(x.sell) > 0 ? num(x.sell) : '') + '" placeholder="0"></div>'
+    + '</div>'
+    + '<div class="field"><label>العميل</label><select id="slCust"><option value="">— بدون عميل —</option>' + opts + '</select></div>'
+    + '<div class="field"><label>اسم عميل جديد (لو مش موجود فوق)</label><input id="slName" placeholder="اسم العميل"></div>'
+    + '<div id="slInstBox">'
+    + '<div class="field-row">'
+    + '<div class="field"><label>المقدم</label><input id="slDown" type="number" inputmode="decimal" step="0.01" value="0"></div>'
+    + '<div class="field"><label>عدد الأقساط</label><input id="slCount" type="number" inputmode="numeric" min="1" value="6"></div>'
+    + '</div>'
+    + '<div class="field-row">'
+    + '<div class="field"><label>كل كام شهر</label><input id="slEvery" type="number" inputmode="numeric" min="1" value="1"></div>'
+    + '<div class="field"><label>تاريخ أول قسط</label><input id="slFirst" type="date" value="' + addMonths(todayISO(), 1) + '"></div>'
+    + '</div>'
+    + '</div>'
+    + '<div class="notice" id="slSum" style="margin:10px 0"></div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit" id="slGo">تم البيع</button></div>'
     + '</form>');
-  document.getElementById('fSell').addEventListener('submit', ev => {
+  const el = id => document.getElementById(id);
+  let mode = 'cash';
+  const paint = () => {
+    el('slCash').className = 'btn ' + (mode === 'cash' ? 'primary' : 'ghost');
+    el('slInst').className = 'btn ' + (mode === 'inst' ? 'primary' : 'ghost');
+    el('slInstBox').style.display = mode === 'inst' ? '' : 'none';
+    el('slGo').textContent = mode === 'inst' ? 'تم البيع بالتقسيط' : 'تم البيع كاش';
+  };
+  const calc = () => {
+    const q = Math.max(1, Math.round(num(el('slQty').value) || 1));
+    const unit = r2(num(el('slPrice').value));
+    const price = r2(unit * q);
+    const c = r2(cost * q);
+    let html = 'التكلفة <b>' + fmt(c) + '</b> • البيع <b>' + fmt(price) + '</b> • مكسبك <b>' + fmt(r2(price - c)) + '</b> ج.م';
+    if(mode === 'inst'){
+      const down = r2(num(el('slDown').value));
+      const n = Math.max(1, Math.round(num(el('slCount').value) || 1));
+      const rem = Math.max(0, r2(price - down));
+      const amt = r2(rem / n);
+      html += '<br>الباقي بعد المقدم <b>' + fmt(rem) + '</b> على ' + n + ' قسط = <b>' + fmt(amt) + '</b> ج.م في الشهر';
+    }
+    el('slSum').innerHTML = html;
+  };
+  el('slCash').addEventListener('click', () => { mode = 'cash'; paint(); calc(); });
+  el('slInst').addEventListener('click', () => { mode = 'inst'; paint(); calc(); });
+  ['slQty', 'slPrice', 'slDown', 'slCount', 'slEvery'].forEach(k => el(k).addEventListener('input', calc));
+  paint(); calc();
+  el('fSell').addEventListener('submit', ev => {
     ev.preventDefault();
-    let cid = document.getElementById('slCust').value;
-    const newName = document.getElementById('slName').value.trim();
+    const q = Math.max(1, Math.round(num(el('slQty').value) || 1));
+    if(q > num(x.qty)){ alert('الكمية أكبر من اللي في الدكان (' + num(x.qty) + ')'); return; }
+    const unit = r2(num(el('slPrice').value));
+    if(unit <= 0){ alert('اكتب السعر اللي اتفقت عليه'); return; }
+    const price = r2(unit * q);
+    const c = r2(cost * q);
+    let cid = el('slCust').value;
+    const newName = el('slName').value.trim();
     if(!cid && newName){
       const nc = { id: uid(), name: newName, phone: '', note: '', createdAt: todayISO() };
       DB.customers.push(nc); cid = nc.id;
     }
-    if(!cid){ alert('اختار عميل أو اكتب اسم عميل جديد'); return; }
-    const q = Math.max(1, Math.round(num(document.getElementById('slQty').value) || 1));
-    if(q > num(x.qty)){ alert('الكمية أكبر من اللي في الدكان (' + num(x.qty) + ')'); return; }
-    dealSheet(cid, {
-      itemName: x.name + (q > 1 ? ' ×' + q : ''),
-      buy: r2(num(x.buy) * q),
-      sell: r2(num(x.sell) * q),
-      stockId: x.id,
-      qty: q
-    });
+    const sale = { id: uid(), stockId: x.id, name: x.name, qty: q, date: todayISO(), type: mode, price: price, cost: c, customerId: cid || '' };
+    if(mode === 'inst'){
+      if(!cid){ alert('اختار العميل أو اكتب اسمه'); return; }
+      const down = r2(num(el('slDown').value));
+      const n = Math.max(1, Math.round(num(el('slCount').value) || 1));
+      const every = Math.max(1, Math.round(num(el('slEvery').value) || 1));
+      const months = n * every;
+      const firstDue = el('slFirst').value || addMonths(todayISO(), 1);
+      const rem = Math.max(0, r2(price - down));
+      const base = r2(rem / n);
+      const insts = [];
+      let acc = 0;
+      for(let k = 0; k < n; k++){
+        const amt = k === n - 1 ? r2(rem - acc) : base;
+        acc = r2(acc + amt);
+        insts.push({ id: uid(), due: addMonths(firstDue, k * every), amount: amt });
+      }
+      const rate = c > 0 ? r2((price - c) / c * 100) : 0;
+      const deal = {
+        id: uid(), customerId: cid, item: x.name + (q > 1 ? ' ×' + q : ''),
+        buy: c, sell: price, down: down, profitPct: rate, months: months, rate: rate,
+        annualEq: r2(rate * 12 / months), base: rem, total: price,
+        installments: insts, createdAt: todayISO(), stockId: x.id, agreed: true
+      };
+      DB.deals.push(deal);
+      sale.dealId = deal.id;
+    }else{
+      sale.profit = r2(price - c);
+      DB.cashSales.push(sale);
+    }
+    x.qty = num(x.qty) - q;
+    x.sales = x.sales || [];
+    x.sales.push(sale);
+    saveDB(); closeSheet(); render();
   });
 }
 
@@ -569,12 +666,16 @@ function viewCash(){
     + '<div class="money-box"><div class="k">رأس المال الابتدائي</div><div class="v">' + fmt(m.capital) + '</div></div>'
     + '<div class="money-box red"><div class="k">فلوس الأجهزة (شراء)</div><div class="v">' + fmt(m.purchases) + '</div></div>'
     + '</div>'
+    + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">بيع كاش من الدكان</div><div class="v">' + fmt(m.cashSales) + '</div></div>'
+    + '<div class="money-box"><div class="k">مكسبه</div><div class="v">' + fmt(cashSalesProfit()) + '</div></div>'
+    + '</div>'
     + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">تعديل الخزنة</button>'
     + '<button class="btn ghost block" data-action="set-capital" style="margin-top:8px">تعديل رأس المال الابتدائي</button>'
     + '</div>';
   html += '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">الحساب</span></div>'
-    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) + بيع كاش من الدكان − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
   const realized = totalRealizedProfit();
@@ -784,6 +885,10 @@ function orderBuySheet(orderId){
 /* ====== أصحاب المال ====== */
 function realizedProfit(fromISO, toISO){
   let total = 0;
+  (DB.cashSales || []).forEach(s => {
+    const dt = s.date || '';
+    if(dt >= fromISO && dt <= toISO) total += num(s.profit);
+  });
   DB.deals.forEach(d => {
     const dealTotal = num(d.total);
     const dealProfit = r2(dealTotal - num(d.buy));
@@ -1306,7 +1411,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], withdrawals: d.withdrawals || [], stock: d.stock || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], withdrawals: d.withdrawals || [], stock: d.stock || [], cashSales: d.cashSales || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -1321,7 +1426,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.8</div>'
+    + '<div class="cust-line">الإصدار 2.9</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1397,7 +1502,7 @@ function mergeById(localArr, remoteArr){
 }
 function applyRemote(data, savedAt){
   const merged = JSON.parse(JSON.stringify(DB));
-  ['customers','deals','payments','advances','orders','partners','settlements','withdrawals','stock'].forEach(function(k){
+  ['customers','deals','payments','advances','orders','partners','settlements','withdrawals','stock','cashSales'].forEach(function(k){
     merged[k] = mergeById(DB[k], data[k]);
   });
   merged.settings = Object.assign({}, defaultDB().settings, data.settings || {}, DB.settings);
@@ -1497,6 +1602,18 @@ document.addEventListener('click', ev => {
   else if(a === 'del-order'){
     if(!confirm('حذف الطلب ده؟')) return;
     DB.orders = (DB.orders || []).filter(x => x.id !== el.dataset.id);
+    saveDB(); render();
+  }
+  else if(a === 'del-cash-sale'){
+    const cs1 = (DB.cashSales || []).find(z => z.id === el.dataset.id);
+    if(!cs1) return;
+    if(!confirm('حذف البيع الكاش ده؟ الكمية هترجع للدكان.')) return;
+    DB.cashSales = (DB.cashSales || []).filter(z => z.id !== cs1.id);
+    const st1 = (DB.stock || []).find(z => z.id === cs1.stockId);
+    if(st1){
+      st1.qty = num(st1.qty) + num(cs1.qty);
+      st1.sales = (st1.sales || []).filter(w => w.id !== cs1.id);
+    }
     saveDB(); render();
   }
   else if(a === 'new-stock'){ stockSheet(null); }
