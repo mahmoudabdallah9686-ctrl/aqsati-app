@@ -31,8 +31,8 @@ function loadDB(){
   }catch(e){ console.warn('load failed', e); }
 }
 function saveDB(){
-  try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); try{ scheduleSyncPush(); }catch(e){} }
-  catch(e){ alert('مش قادر يحفظ على الموبايل: ' + e.message); }
+  saveLocal();
+  try{ scheduleSyncPush(); }catch(e){}
 }
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function normDigits(s){
@@ -381,8 +381,15 @@ function dealCard(d){
 function totalRealizedProfit(){ return realizedProfit('2000-01-01', todayISO()); }
 function profitWithdrawn(){ return (DB.withdrawals || []).reduce((a, x) => a + num(x.amount), 0); }
 function partnerPaidTotal(){ return (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0); }
+function partnerUnpaidTotal(){
+  return r2((DB.partners || []).reduce((a, p) => a + partnerDue(p), 0));
+}
 function profitAvailable(){
-  return r2(totalRealizedProfit() - partnerPaidTotal() - profitWithdrawn());
+  return r2(totalRealizedProfit() - partnerPaidTotal() - partnerUnpaidTotal() - profitWithdrawn());
+}
+function withdrawLimit(){
+  const m = moneyTotals();
+  return Math.max(0, Math.min(profitAvailable(), m.cash));
 }
 
 function viewAdvances(){
@@ -439,7 +446,8 @@ function viewCash(){
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
   const realized = totalRealizedProfit();
-  const avail = profitAvailable();
+  const avail = withdrawLimit();
+  const partnersDue = partnerUnpaidTotal();
   const wds = (DB.withdrawals || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
   html += '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">أرباحي</span>'
@@ -449,7 +457,8 @@ function viewCash(){
     + '<div class="money-box"><div class="k">اتسحب</div><div class="v">' + fmt(profitWithdrawn()) + '</div></div>'
     + '<div class="money-box hi"><div class="k">متاح للسحب</div><div class="v">' + fmt(avail) + '</div></div>'
     + '</div>'
-    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال اللي اتصرف − اللي سحبته. رأس المال مش داخل في الحساب ومش بيتلمس.</div>'
+    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال (المستحق + اللي اتصرف) − اللي سحبته، وبحد أقصى اللي في الخزنة (' + fmt(m.cash) + ' ج.م). رأس المال مش داخل في الحساب ومش بيتلمس.</div>'
+    + (partnersDue > 0 ? '<div class="tiny" style="margin-top:4px">نصيب أصحاب المال المستحق لسه: <b>' + fmt(partnersDue) + '</b> ج.م (محجوز ومش متاح للسحب)</div>' : '')
     + (wds.length ? '<div class="section-title" style="margin:10px 0 4px">سحوبات سابقة</div>' + wds.slice(0, 8).map(x => '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <button class="mini ghost" data-action="del-withdraw" data-id="' + x.id + '">✕</button></span></div>').join('') : '')
     + '</div>';
   const advs = DB.advances || [];
@@ -963,10 +972,10 @@ function dealSheet(cid){
 }
 
 function withdrawSheet(){
-  const avail = profitAvailable();
+  const avail = withdrawLimit();
   openSheet('<h2>سحب أرباح</h2>'
     + '<form id="fWd">'
-    + '<div class="notice">المتاح للسحب دلوقتي: <b>' + fmt(avail) + '</b> ج.م<br>بيتخصم من الربح بس — رأس المال مش بيتلمس.</div>'
+    + '<div class="notice">المتاح للسحب دلوقتي: <b>' + fmt(avail) + '</b> ج.م<br>ده أقصى مبلغ يقدر يسحبه: أرباح متحققة، بعد نصيب أصحاب المال، وبحد أقصى اللي في الخزنة. رأس المال مش بيتلمس.</div>'
     + '<div class="field"><label>المبلغ</label><input id="wdAmt" type="number" inputmode="decimal" step="0.01" value="' + (avail > 0 ? avail : '') + '"></div>'
     + '<div class="field"><label>التاريخ</label><input id="wdDate" type="date" value="' + todayISO() + '"></div>'
     + '<div class="field"><label>ملاحظة (اختياري)</label><input id="wdNote" placeholder="مثال: سحبت أرباح الشهر"></div>'
@@ -975,9 +984,11 @@ function withdrawSheet(){
   document.getElementById('fWd').addEventListener('submit', ev => {
     ev.preventDefault();
     const amt = r2(num(document.getElementById('wdAmt').value));
-    if(amt <= 0) return;
-    if(amt > avail + 0.5){
-      if(!confirm('المبلغ أكبر من المتاح (' + fmt(avail) + ' ج.م). أسجله برضه؟')) return;
+    if(amt <= 0){ alert('اكتب مبلغ.'); return; }
+    if(avail <= 0){ alert('مفيش أرباح متاحة للسحب دلوقتي.'); return; }
+    if(amt > avail + 0.009){
+      alert('أقصى مبلغ تقدر تسحبه دلوقتي ' + fmt(avail) + ' ج.م. المبلغ أكبر من كده.');
+      return;
     }
     DB.withdrawals.push({ id: uid(), amount: amt, date: document.getElementById('wdDate').value || todayISO(), note: document.getElementById('wdNote').value.trim() });
     saveDB(); closeSheet(); render();
@@ -1131,7 +1142,7 @@ function settingsSheet(){
     + '<label class="btn ghost block" style="text-align:center;margin-bottom:8px">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="save-settings">حفظ</button><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>'
     + '<div class="section-title">نسخة على السيرفر</div>'
-    + '<div class="hint" style="margin-bottom:8px">لو عندك سيرفر مفعّل، البيانات بتترفع عليه أوتوماتيك وبتنزل منه على أي موبايل أو لابتوب.</div>'
+    + '<div class="hint" style="margin-bottom:8px">لو عندك سيرفر مفعّل، البيانات بتترفع عليه أوتوماتيك وبتنزل منه على أي موبايل أو لابتوب. المفتاح بيتحفظ على الموبايل بس ومش بيتبعت جوه النسخة.' + (DB.settings.pendingSync ? '<br><b>في تعديلات مستنية تترفع أول ما النت يرجع.</b>' : '') + '</div>'
     + '<div class="field"><label>رابط السيرفر</label><input id="sSyncUrl" placeholder="https://..." value="' + esc(DB.settings.syncUrl || '') + '"></div>'
     + '<div class="field"><label>المفتاح</label><input id="sSyncKey" placeholder="المفتاح السري" value="' + esc(DB.settings.syncKey || '') + '"></div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="sync-push">ارفع دلوقتي</button><button type="button" class="btn ghost" data-action="sync-pull">نزّل من السيرفر</button></div>'
@@ -1161,7 +1172,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.3</div>'
+    + '<div class="cust-line">الإصدار 2.4</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1184,33 +1195,83 @@ function exportBackup(){
 /* ====== نسخة على السيرفر ====== */
 let syncTimer = null;
 function syncConfigured(){ return !!(DB.settings.syncUrl && DB.settings.syncKey); }
+function saveLocal(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
+}
+function syncPayload(){
+  const clean = JSON.parse(JSON.stringify(DB));
+  if(clean.settings){
+    delete clean.settings.syncKey;
+    delete clean.settings.syncUrl;
+    delete clean.settings.lastSync;
+    delete clean.settings.pendingSync;
+  }
+  return { savedAt: Date.now(), data: clean };
+}
 function syncPush(manual){
   if(!syncConfigured()) return;
-  if(!navigator.onLine){ if(manual) alert('مفيش نت دلوقتي.'); return; }
-  const payload = JSON.stringify({ savedAt: Date.now(), data: DB });
-  fetch(DB.settings.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-key': DB.settings.syncKey }, body: payload })
-    .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); DB.settings.lastSync = Date.now(); localStorage.setItem(LS_KEY, JSON.stringify(DB)); if(manual) alert('اترفعت على السيرفر.'); })
-    .catch(function(e){ if(manual) alert('مش قادر أرفع: ' + e.message); });
+  const payload = syncPayload();
+  if(!navigator.onLine){
+    DB.settings.pendingSync = true; saveLocal();
+    if(manual) alert('مفيش نت دلوقتي. البيانات محفوظة على الموبايل وهتترفع أول ما النت يرجع.');
+    return;
+  }
+  fetch(DB.settings.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-key': DB.settings.syncKey }, body: JSON.stringify(payload) })
+    .then(function(r){
+      if(r.status === 409){
+        DB.settings.pendingSync = true; saveLocal();
+        if(manual) alert('في نسخة أحدث على السيرفر. نزّلها الأول (نزّل من السيرفر) وبعدها ارفع.');
+        else syncPull(false);
+        throw new Error('server newer');
+      }
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      DB.settings.lastSync = payload.savedAt;
+      DB.settings.pendingSync = false;
+      saveLocal();
+      if(manual) alert('اترفعت على السيرفر.');
+    })
+    .catch(function(e){ if(manual && e.message !== 'server newer') alert('مش قادر أرفع: ' + e.message); });
 }
 function scheduleSyncPush(){
   if(!syncConfigured()) return;
   if(syncTimer) clearTimeout(syncTimer);
   syncTimer = setTimeout(function(){ syncPush(false); }, 2500);
 }
+function mergeById(localArr, remoteArr){
+  const out = Array.isArray(localArr) ? localArr.slice() : [];
+  const ids = {};
+  out.forEach(function(x){ if(x && x.id) ids[x.id] = true; });
+  (Array.isArray(remoteArr) ? remoteArr : []).forEach(function(x){
+    if(x && x.id && !ids[x.id]){ out.push(x); ids[x.id] = true; }
+  });
+  return out;
+}
+function applyRemote(data, savedAt){
+  const merged = JSON.parse(JSON.stringify(DB));
+  ['customers','deals','payments','advances','orders','partners','settlements','withdrawals'].forEach(function(k){
+    merged[k] = mergeById(DB[k], data[k]);
+  });
+  merged.settings = Object.assign({}, defaultDB().settings, data.settings || {}, DB.settings);
+  merged.settings.lastSync = savedAt || Date.now();
+  merged.settings.pendingSync = false;
+  DB = merged;
+  saveLocal();
+  render();
+}
 function syncPull(manual){
   if(!syncConfigured()) return;
+  if(!navigator.onLine){ if(manual) alert('مفيش نت دلوقتي.'); return; }
   fetch(DB.settings.syncUrl, { headers: { 'x-key': DB.settings.syncKey } })
     .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function(res){
       if(!res || !res.data || !Array.isArray(res.data.customers)) throw new Error('مفيش نسخة صالحة');
-      const when = res.savedAt ? new Date(res.savedAt).toLocaleString('ar-EG') : '';
-      if(!manual && !(res.savedAt > (DB.settings.lastSync || 0))) return;
-      if(!confirm('في نسخة على السيرفر (' + when + '). تحب تنزّلها وتحل محل اللي على الموبايل؟')) return;
-      DB = Object.assign(defaultDB(), res.data);
-      DB.settings = Object.assign(defaultDB().settings, res.data.settings || {});
-      DB.settings.lastSync = res.savedAt || Date.now();
-      localStorage.setItem(LS_KEY, JSON.stringify(DB));
-      render(); alert('تم تنزيل النسخة.');
+      const remoteAt = res.savedAt || 0;
+      const localAt = DB.settings.lastSync || 0;
+      if(!manual && remoteAt <= localAt) return;
+      const when = remoteAt ? new Date(remoteAt).toLocaleString('ar-EG') : '';
+      if(!confirm('في نسخة على السيرفر (' + when + '). هنزّلها وأضم اللي مش موجود عندك — مش هيمسح حاجة من اللي عندك. نكمل؟')) return;
+      applyRemote(res.data, remoteAt);
+      alert('تم تنزيل النسخة وضمها.');
     })
     .catch(function(e){ if(manual) alert('مش قادر أنزّل: ' + e.message); });
 }
@@ -1405,6 +1466,7 @@ if(!state.month) state.month = monthKey(new Date());
 render();
 checkNotifications();
 setTimeout(function(){ try{ syncPull(false); }catch(e){} }, 1500);
+window.addEventListener('online', function(){ if(DB.settings.pendingSync) syncPush(false); });
 
 if('serviceWorker' in navigator && !(window.Native && window.Native.platform)){
   window.addEventListener('load', () => {
