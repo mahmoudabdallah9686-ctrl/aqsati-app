@@ -30,7 +30,7 @@ function loadDB(){
   }catch(e){ console.warn('load failed', e); }
 }
 function saveDB(){
-  try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); try{ scheduleSyncPush(); }catch(e){} }
   catch(e){ alert('مش قادر يحفظ على الموبايل: ' + e.message); }
 }
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -1084,6 +1084,11 @@ function settingsSheet(){
     + '<button class="btn ghost block" data-action="export" style="margin-bottom:8px">تنزيل نسخة احتياطية</button>'
     + '<label class="btn ghost block" style="text-align:center;margin-bottom:8px">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="save-settings">حفظ</button><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>'
+    + '<div class="section-title">نسخة على السيرفر</div>'
+    + '<div class="hint" style="margin-bottom:8px">لو عندك سيرفر مفعّل، البيانات بتترفع عليه أوتوماتيك وبتنزل منه على أي موبايل أو لابتوب.</div>'
+    + '<div class="field"><label>رابط السيرفر</label><input id="sSyncUrl" placeholder="https://..." value="' + esc(DB.settings.syncUrl || '') + '"></div>'
+    + '<div class="field"><label>المفتاح</label><input id="sSyncKey" placeholder="المفتاح السري" value="' + esc(DB.settings.syncKey || '') + '"></div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="sync-push">ارفع دلوقتي</button><button type="button" class="btn ghost" data-action="sync-pull">نزّل من السيرفر</button></div>'
     + '<button class="btn ghost block" data-action="about" style="margin-top:10px">عن التطبيق</button>'
     + '<div class="tiny" style="margin-top:14px;text-align:center">أقساطي — محمود عبدالله</div>');
   document.getElementById('importFile').addEventListener('change', ev => {
@@ -1110,7 +1115,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.0</div>'
+    + '<div class="cust-line">الإصدار 2.1</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1128,6 +1133,40 @@ function exportBackup(){
   a.download = 'aqsati-backup-' + todayISO() + '.json';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ====== نسخة على السيرفر ====== */
+let syncTimer = null;
+function syncConfigured(){ return !!(DB.settings.syncUrl && DB.settings.syncKey); }
+function syncPush(manual){
+  if(!syncConfigured()) return;
+  if(!navigator.onLine){ if(manual) alert('مفيش نت دلوقتي.'); return; }
+  const payload = JSON.stringify({ savedAt: Date.now(), data: DB });
+  fetch(DB.settings.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-key': DB.settings.syncKey }, body: payload })
+    .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); DB.settings.lastSync = Date.now(); localStorage.setItem(LS_KEY, JSON.stringify(DB)); if(manual) alert('اترفعت على السيرفر.'); })
+    .catch(function(e){ if(manual) alert('مش قادر أرفع: ' + e.message); });
+}
+function scheduleSyncPush(){
+  if(!syncConfigured()) return;
+  if(syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(function(){ syncPush(false); }, 2500);
+}
+function syncPull(manual){
+  if(!syncConfigured()) return;
+  fetch(DB.settings.syncUrl, { headers: { 'x-key': DB.settings.syncKey } })
+    .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(res){
+      if(!res || !res.data || !Array.isArray(res.data.customers)) throw new Error('مفيش نسخة صالحة');
+      const when = res.savedAt ? new Date(res.savedAt).toLocaleString('ar-EG') : '';
+      if(!manual && !(res.savedAt > (DB.settings.lastSync || 0))) return;
+      if(!confirm('في نسخة على السيرفر (' + when + '). تحب تنزّلها وتحل محل اللي على الموبايل؟')) return;
+      DB = Object.assign(defaultDB(), res.data);
+      DB.settings = Object.assign(defaultDB().settings, res.data.settings || {});
+      DB.settings.lastSync = res.savedAt || Date.now();
+      localStorage.setItem(LS_KEY, JSON.stringify(DB));
+      render(); alert('تم تنزيل النسخة.');
+    })
+    .catch(function(e){ if(manual) alert('مش قادر أنزّل: ' + e.message); });
 }
 
 /* ====== تنبيهات ====== */
@@ -1180,6 +1219,8 @@ document.addEventListener('click', ev => {
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
   else if(a === 'about'){ aboutSheet(); }
+  else if(a === 'sync-push'){ const u=document.getElementById('sSyncUrl'), k=document.getElementById('sSyncKey'); if(u) DB.settings.syncUrl=u.value.trim(); if(k) DB.settings.syncKey=k.value.trim(); saveDB(); syncPush(true); }
+  else if(a === 'sync-pull'){ const u=document.getElementById('sSyncUrl'), k=document.getElementById('sSyncKey'); if(u) DB.settings.syncUrl=u.value.trim(); if(k) DB.settings.syncKey=k.value.trim(); saveDB(); syncPull(true); }
   else if(a === 'new-partner'){ partnerSheet(null); }
   else if(a === 'edit-partner'){ partnerSheet(el.dataset.id); }
   else if(a === 'settle-partner'){ settleSheet(el.dataset.id); }
@@ -1265,6 +1306,10 @@ document.addEventListener('click', ev => {
     if(v) DB.settings.reminderDays = Math.max(0, Math.min(30, Math.round(num(v.value))));
     const pr = document.getElementById('sProfit');
     if(pr) DB.settings.profitPct = Math.max(0, num(pr.value));
+    const su = document.getElementById('sSyncUrl');
+    if(su) DB.settings.syncUrl = su.value.trim();
+    const sk = document.getElementById('sSyncKey');
+    if(sk) DB.settings.syncKey = sk.value.trim();
     saveDB(); closeSheet(); render();
   }
   else if(a === 'enable-notif'){
@@ -1307,6 +1352,7 @@ if(!state.month) state.month = monthKey(new Date());
 })();
 render();
 checkNotifications();
+setTimeout(function(){ try{ syncPull(false); }catch(e){} }, 1500);
 
 if('serviceWorker' in navigator && !(window.Native && window.Native.platform)){
   window.addEventListener('load', () => {
