@@ -362,7 +362,7 @@ function dealCard(d){
     + '<div class="money-box hi"><div class="k">الباقي</div><div class="v">' + fmt(remaining) + '</div></div>'
     + '</div>'
     + '<div class="progress"><i style="width:' + pct + '%"></i></div>'
-    + '<div class="deal-meta" style="margin-top:6px">سعر الشراء ' + fmt(d.buy) + (num(d.sell) > 0 ? ' • سعر البيع ' + fmt(d.sell) : '') + ' • مقدم ' + fmt(d.down)
+    + '<div class="deal-meta" style="margin-top:6px">سعر الشراء ' + fmt(d.buy) + (num(d.sell) > 0 ? ' • سعر البيع ' + fmt(d.sell) : '') + (num(d.myMargin) > 0 ? ' • مكسبي ' + fmt(d.myMargin) : '') + ' • مقدم ' + fmt(d.down)
     + (num(d.buy) > 0 ? ' • الباقي ' + fmt(r2(num(d.buy) - num(d.down))) : '')
     + (num(d.buy) > 0 ? ' • ربح ' + (num(d.rate) || 0) + '% على ' + (num(d.months) || rows.length) + ' شهر (تعادل ' + (num(d.annualEq) || 0) + '% سنوي)' : '')
     + ' • ' + rows.length + ' قسط' + (d.paidFromCustomer ? ' • اتدفع من فلوس العميل' : '') + '</div>';
@@ -605,6 +605,8 @@ function sellStockSheet(id){
         annualEq: r2(rate * 12 / months), base: rem, total: price,
         installments: insts, createdAt: todayISO(), stockId: x.id, agreed: true
       };
+      const marginUnit = num(x.sell) > 0 ? r2(num(x.sell) - cost) : 0;
+      if(marginUnit > 0) deal.myMargin = r2(marginUnit * q);
       DB.deals.push(deal);
       sale.dealId = deal.id;
     }else{
@@ -685,7 +687,7 @@ function viewCash(){
     + '<div class="money-box"><div class="k">اتسحب</div><div class="v">' + fmt(profitWithdrawn()) + '</div></div>'
     + '<div class="money-box hi"><div class="k">متاح للسحب</div><div class="v">' + fmt(avail) + '</div></div>'
     + '</div>'
-    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال (المستحق + اللي اتصرف) − اللي سحبته، وبحد أقصى اللي في الخزنة (' + fmt(m.cash) + ' ج.م). رأس المال مش داخل في الحساب ومش بيتلمس.</div>'
+    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال (المستحق + اللي اتصرف) − اللي سحبته، وبحد أقصى اللي في الخزنة (' + fmt(m.cash) + ' ج.م). رأس المال مش داخل في الحساب ومش بيتلمس.<br>نصيب أصحاب المال بيتحسب على الربح <b>بعد</b> ما يتخصم «مكسبي أنا» اللي بتكتبه في الصفقة. لو مكتبتهوش، الربح كله بيتقسم.</div>'
     + (partnersDue > 0 ? '<div class="tiny" style="margin-top:4px">نصيب أصحاب المال المستحق لسه: <b>' + fmt(partnersDue) + '</b> ج.م (محجوز ومش متاح للسحب)</div>' : '')
     + (wds.length ? '<div class="section-title" style="margin:10px 0 4px">سحوبات سابقة</div>' + wds.slice(0, 8).map(x => '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <button class="mini ghost" data-action="del-withdraw" data-id="' + x.id + '">✕</button></span></div>').join('') : '')
     + '</div>';
@@ -892,12 +894,36 @@ function realizedProfit(fromISO, toISO){
   });
   return r2(total);
 }
+/* مكسبي أنا اللي بيتخصم قبل قسمة الربح مع أصحاب المال */
+function dealMargin(d){
+  const dealTotal = num(d.total);
+  const dealProfit = r2(dealTotal - num(d.buy));
+  if(dealProfit <= 0) return 0;
+  return Math.min(dealProfit, Math.max(0, r2(num(d.myMargin))));
+}
+function realizedMargin(fromISO, toISO){
+  let total = 0;
+  DB.deals.forEach(d => {
+    const dealTotal = num(d.total);
+    const m = dealMargin(d);
+    if(dealTotal <= 0 || m <= 0) return;
+    const created = d.createdAt || '';
+    if(created >= fromISO && created <= toISO) total += m * (num(d.down) / dealTotal);
+    paymentsOf(d.id).forEach(p => {
+      if((p.date || '') >= fromISO && (p.date || '') <= toISO) total += m * (num(p.amount) / dealTotal);
+    });
+  });
+  return r2(total);
+}
+function shareableProfit(fromISO, toISO){
+  return r2(Math.max(0, realizedProfit(fromISO, toISO) - realizedMargin(fromISO, toISO)));
+}
 function partnerMonths(p){
   return monthsBetween(p.cycleStart || todayISO(), todayISO());
 }
 function partnerDue(p){
   const from = p.cycleStart || '2000-01-01';
-  return r2(realizedProfit(from, todayISO()) * (num(p.pct) / 100));
+  return r2(shareableProfit(from, todayISO()) * (num(p.pct) / 100));
 }
 function partnerNextCycle(p){
   return addMonths(p.cycleStart || todayISO(), 6);
@@ -1103,6 +1129,7 @@ function dealSheet(cid, opts){
     + '<div class="field"><label>المقدم</label><input id="dDown" type="number" inputmode="decimal" step="0.01" value="0"></div>'
     + '</div>'
     + '<div class="field"><label>سعر البيع للعميل (لو بتبيعه أغلى من شرائك)</label><input id="dSell" type="number" inputmode="decimal" step="0.01" placeholder="اختياري" value="' + (num(opts.sell) > 0 ? opts.sell : '') + '"></div>'
+    + '<div class="field"><label>مكسبي أنا (بيتخصم قبل القسمة مع أصحاب المال)</label><input id="dMine" type="number" inputmode="decimal" step="0.01" placeholder="0" value="' + (num(opts.myMargin) > 0 ? opts.myMargin : '') + '"></div>'
     + '<div class="field"><label>نسبة الربح % (على الباقي بعد المقدم مباشرة)</label>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
     + '<button type="button" class="pctbtn" data-pct="15">15%</button>'
@@ -1200,6 +1227,8 @@ function dealSheet(cid, opts){
       base: target, total: r2(c.down + target), installments: insts, createdAt: todayISO()
     };
     if(c.sell > 0) deal.sell = r2(c.sell);
+    const myM = r2(num(el('dMine').value));
+    if(myM > 0) deal.myMargin = myM;
     if(opts.stockId){
       const st = (DB.stock || []).find(y => y.id === opts.stockId);
       if(st){
@@ -1417,7 +1446,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.0</div>'
+    + '<div class="cust-line">الإصدار 3.1</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
