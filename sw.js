@@ -1,4 +1,4 @@
-var CACHE = 'aqsati-v12';
+var CACHE = 'aqsati-v14';
 var ASSETS = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (event) {
