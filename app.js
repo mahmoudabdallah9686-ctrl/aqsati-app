@@ -386,20 +386,6 @@ function profitAvailable(){
 }
 
 function viewAdvances(){
-  const realized = totalRealizedProfit();
-  const avail = profitAvailable();
-  const wds = (DB.withdrawals || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
-  html += '<div class="card">'
-    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">أرباحي</span>'
-    + '<button class="mini go" data-action="withdraw-profit">سحب أرباح</button></div>'
-    + '<div class="money-row">'
-    + '<div class="money-box"><div class="k">الربح المتحقق</div><div class="v">' + fmt(realized) + '</div></div>'
-    + '<div class="money-box"><div class="k">اتسحب</div><div class="v">' + fmt(profitWithdrawn()) + '</div></div>'
-    + '<div class="money-box hi"><div class="k">متاح للسحب</div><div class="v">' + fmt(avail) + '</div></div>'
-    + '</div>'
-    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال اللي اتصرف − اللي سحبته. رأس المال مش داخل في الحساب ومش بيتلمس.</div>'
-    + (wds.length ? '<div class="section-title" style="margin:10px 0 4px">سحوبات سابقة</div>' + wds.slice(0, 8).map(x => '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <button class="mini ghost" data-action="del-withdraw" data-id="' + x.id + '">✕</button></span></div>').join('') : '')
-    + '</div>';
   const advs = DB.advances || [];
   const open = advs.filter(x => !x.returned);
   const closed = advs.filter(x => x.returned);
@@ -451,6 +437,20 @@ function viewCash(){
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">الحساب</span></div>'
     + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
+    + '</div>';
+  const realized = totalRealizedProfit();
+  const avail = profitAvailable();
+  const wds = (DB.withdrawals || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  html += '<div class="card">'
+    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">أرباحي</span>'
+    + '<button class="mini go" data-action="withdraw-profit">سحب أرباح</button></div>'
+    + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">الربح المتحقق</div><div class="v">' + fmt(realized) + '</div></div>'
+    + '<div class="money-box"><div class="k">اتسحب</div><div class="v">' + fmt(profitWithdrawn()) + '</div></div>'
+    + '<div class="money-box hi"><div class="k">متاح للسحب</div><div class="v">' + fmt(avail) + '</div></div>'
+    + '</div>'
+    + '<div class="tiny" style="margin-top:8px;line-height:1.8">المتاح = الربح المتحقق − نصيب أصحاب المال اللي اتصرف − اللي سحبته. رأس المال مش داخل في الحساب ومش بيتلمس.</div>'
+    + (wds.length ? '<div class="section-title" style="margin:10px 0 4px">سحوبات سابقة</div>' + wds.slice(0, 8).map(x => '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <button class="mini ghost" data-action="del-withdraw" data-id="' + x.id + '">✕</button></span></div>').join('') : '')
     + '</div>';
   const advs = DB.advances || [];
   const open = advs.filter(x => !x.returned);
@@ -1161,7 +1161,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.2</div>'
+    + '<div class="cust-line">الإصدار 2.3</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
