@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مفتاح السيرفر — أقساطي</title>
+<style>
+body{margin:0;background:#f4f6f5;color:#12211f;font-family:"Segoe UI","Noto Kufi Arabic",Tahoma,sans-serif;padding:24px}
+.card{max-width:520px;margin:40px auto;background:#fff;border-radius:20px;padding:22px;box-shadow:0 6px 18px rgba(15,118,110,.12)}
+h1{font-size:20px;margin:0 0 10px}
+p{line-height:1.8;font-size:15px;color:#3d4f4c}
+.key{direction:ltr;text-align:center;font-size:18px;font-weight:700;letter-spacing:1px;background:#e6f4f1;border-radius:14px;padding:14px;margin:14px 0;word-break:break-all;font-family:monospace}
+button{width:100%;border:0;border-radius:14px;padding:14px;font-size:17px;font-weight:800;cursor:pointer;background:#0f766e;color:#fff;margin-top:8px}
+button.ghost{background:#e6f4f1;color:#0f766e;margin-top:10px}
+.note{font-size:13px;color:#6b7d7a;margin-top:14px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>مفتاح السيرفر بتاع أقساطي</h1>
+  <p>ده مفتاح سري طويل بيتعمل جوه متصفحك، مش بيتبعت لأي مكان. انسخه وحطه في كلاودفلير (Secret اسمه APP_KEY) وفي إعدادات التطبيق (خانة «المفتاح»).</p>
+  <div class="key" id="key">—</div>
+  <button id="gen">اعمل مفتاح جديد</button>
+  <button class="ghost" id="copy">انسخ المفتاح</button>
+  <div class="note">لو عملت مفتاح جديد، لازم تحدّثه في كلاودفلير وفي التطبيق — المفتاح القديم هيبطل يشتغل.</div>
+</div>
+<script>
+function makeKey(){
+  var a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  var out = 'aqs_';
+  var buf = new Uint32Array(40);
+  (window.crypto || window.msCrypto).getRandomValues(buf);
+  for(var i = 0; i < 40; i++) out += a.charAt(buf[i] % a.length);
+  return out;
+}
+var el = document.getElementById('key');
+document.getElementById('gen').addEventListener('click', function(){ el.textContent = makeKey(); });
+document.getElementById('copy').addEventListener('click', function(){
+  var t = el.textContent;
+  if(!t || t === '—') return;
+  if(navigator.clipboard){ navigator.clipboard.writeText(t); }
+  else { var r = document.createRange(); r.selectNode(el); window.getSelection().removeAllRanges(); window.getSelection().addRange(r); document.execCommand('copy'); }
+  document.getElementById('copy').textContent = 'اتنسخ ✓';
+  setTimeout(function(){ document.getElementById('copy').textContent = 'انسخ المفتاح'; }, 1500);
+});
+el.textContent = makeKey();
+</script>
+</body>
+</html>
