@@ -5,7 +5,7 @@ const LS_KEY = 'taqsit_v1';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -19,7 +19,7 @@ function loadDB(){
       DB.customers = Array.isArray(d.customers) ? d.customers : [];
       DB.deals = Array.isArray(d.deals) ? d.deals : [];
       DB.payments = Array.isArray(d.payments) ? d.payments : [];
-      DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0 }, d.settings || {});
+      DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
 }
@@ -134,12 +134,14 @@ function moneyTotals(){
     purchases += num(d.buy);
   });
   const capital = num(DB.settings.capital);
+  const adj = num(DB.settings.cashAdjust);
   return {
     owed: Math.round(owed),
     collected: Math.round(collected),
     purchases: Math.round(purchases),
     capital: Math.round(capital),
-    cash: Math.round(capital + collected - purchases)
+    adj: Math.round(adj),
+    cash: Math.round(capital + collected - purchases + adj)
   };
 }
 
@@ -328,7 +330,7 @@ function viewSummary(){
   const t = totals();
   const m = moneyTotals();
   let html = '<div class="hero">'
-    + '<div class="hero-label">السيولة النقدية معاك دلوقتي</div>'
+    + '<div class="hero-label">نقدي في البيت</div>'
     + '<div class="hero-value">' + fmt(m.cash) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>رأس المال: <b>' + fmt(m.capital) + '</b></span><span>محصّل: <b>' + fmt(m.collected) + '</b></span><span>مشتريات: <b>' + fmt(m.purchases) + '</b></span></div>'
     + '</div>';
@@ -341,11 +343,12 @@ function viewSummary(){
     + '<div class="money-box"><div class="k">رأس المال الابتدائي</div><div class="v">' + fmt(m.capital) + '</div></div>'
     + '<div class="money-box red"><div class="k">فلوس الأجهزة (شراء)</div><div class="v">' + fmt(m.purchases) + '</div></div>'
     + '</div>'
-    + '<button class="btn ghost block" data-action="set-capital" style="margin-top:10px">تعديل رأس المال الابتدائي</button>'
+    + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">تعديل نقدي في البيت</button>'
+    + '<button class="btn ghost block" data-action="set-capital" style="margin-top:8px">تعديل رأس المال الابتدائي</button>'
     + '</div>';
   html += '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">الحساب</span></div>'
-    + '<div class="tiny" style="margin-top:6px;line-height:1.9">السيولة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها.</div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">نقدي في البيت = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
   return html;
@@ -533,6 +536,22 @@ function dealSheet(cid){
   });
 }
 
+function cashSheet(){
+  const m = moneyTotals();
+  openSheet('<h2>تعديل نقدي في البيت</h2>'
+    + '<form id="fCash">'
+    + '<div class="field"><label>الرقم اللي معاك دلوقتي (كاش)</label><input id="cashVal" type="number" inputmode="decimal" step="0.01" value="' + m.cash + '"></div>'
+    + '<div class="hint">لو حصلت حركة بره التطبيق (زودت أو صرفت)، اكتب الرقم الحقيقي اللي معاك والتطبيق هيظبط الحساب عليه، وبعدها الأقساط الجديدة بتتضاف لوحدها.</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
+    + '</form>');
+  document.getElementById('fCash').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const entered = r2(num(document.getElementById('cashVal').value));
+    DB.settings.cashAdjust = r2(entered - (num(DB.settings.capital) + m.collected - m.purchases));
+    saveDB(); closeSheet(); render();
+  });
+}
+
 function capitalSheet(){
   openSheet('<h2>رأس المال الابتدائي</h2>'
     + '<form id="fCap">'
@@ -655,7 +674,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -724,6 +743,7 @@ document.addEventListener('click', ev => {
   else if(a === 'edit-customer'){ customerSheet(el.dataset.id); }
   else if(a === 'add-note'){ noteSheet(el.dataset.id); }
   else if(a === 'set-capital'){ capitalSheet(); }
+  else if(a === 'set-cash'){ cashSheet(); }
   else if(a === 'delete-customer'){
     const c = getCustomer(el.dataset.id);
     if(!c) return;
