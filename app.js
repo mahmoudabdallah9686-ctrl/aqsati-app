@@ -5,7 +5,7 @@ const LS_KEY = 'taqsit_v1';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -19,6 +19,7 @@ function loadDB(){
       DB.customers = Array.isArray(d.customers) ? d.customers : [];
       DB.deals = Array.isArray(d.deals) ? d.deals : [];
       DB.payments = Array.isArray(d.payments) ? d.payments : [];
+      DB.advances = Array.isArray(d.advances) ? d.advances : [];
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -135,13 +136,15 @@ function moneyTotals(){
   });
   const capital = num(DB.settings.capital);
   const adj = num(DB.settings.cashAdjust);
+  const openAdv = (DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
   return {
+    advances: Math.round(openAdv),
     owed: Math.round(owed),
     collected: Math.round(collected),
     purchases: Math.round(purchases),
     capital: Math.round(capital),
     adj: Math.round(adj),
-    cash: Math.round(capital + collected - purchases + adj)
+    cash: Math.round(capital + collected - purchases + adj - openAdv)
   };
 }
 
@@ -376,6 +379,25 @@ function viewCash(){
     + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
+  const advs = DB.advances || [];
+  const open = advs.filter(x => !x.returned);
+  const closed = advs.filter(x => x.returned);
+  html += '<div class="section-title">السلف (' + open.length + ' مفتوحة)</div>';
+  if(!open.length){
+    html += '<div class="empty" style="padding:12px">مفيش سلف مفتوحة.</div>';
+  }
+  open.forEach(x => {
+    html += '<div class="card"><div class="cust-top"><span class="cust-name">' + fmt(x.amount) + ' ج.م</span>'
+      + '<button class="mini go" data-action="return-adv" data-id="' + x.id + '">رجعت</button></div>'
+      + '<div class="cust-line">' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + ' • لسه عليك</div></div>';
+  });
+  html += '<button class="btn ghost block" data-action="new-adv">+ سلفة جديدة</button>';
+  if(closed.length){
+    html += '<div class="section-title">سلف رجعت</div>';
+    closed.slice().reverse().forEach(x => {
+      html += '<div class="pay-row"><span>' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + '</span><span><b>' + fmt(x.amount) + '</b> ج.م <span class="tiny">(رجعت ' + dLabel(x.returnedDate || x.date) + ')</span></span></div>';
+    });
+  }
   return html;
 }
 
@@ -562,6 +584,24 @@ function dealSheet(cid){
   });
 }
 
+function advanceSheet(){
+  openSheet('<h2>سلفة جديدة</h2>'
+    + '<form id="fAdv">'
+    + '<div class="field"><label>المبلغ</label><input id="advAmt" type="number" inputmode="decimal" step="0.01" required placeholder="0"></div>'
+    + '<div class="field"><label>التاريخ</label><input id="advDate" type="date" value="' + todayISO() + '"></div>'
+    + '<div class="field"><label>ملاحظة (اختياري)</label><input id="advNote" placeholder="مثال: خدت فلوس للبيت"></div>'
+    + '<div class="hint">المبلغ بيتخصم من الخزنة، ويفضل عليك لحد ما تدوس «رجعت».</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ السلفة</button></div>'
+    + '</form>');
+  document.getElementById('fAdv').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const amt = r2(num(document.getElementById('advAmt').value));
+    if(amt <= 0) return;
+    DB.advances.push({ id: uid(), amount: amt, date: document.getElementById('advDate').value || todayISO(), note: document.getElementById('advNote').value.trim(), returned: false });
+    saveDB(); closeSheet(); render();
+  });
+}
+
 function cashSheet(){
   const m = moneyTotals();
   openSheet('<h2>تعديل الخزنة</h2>'
@@ -700,7 +740,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -772,6 +812,14 @@ document.addEventListener('click', ev => {
   else if(a === 'add-note'){ noteSheet(el.dataset.id); }
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
+  else if(a === 'new-adv'){ advanceSheet(); }
+  else if(a === 'return-adv'){
+    const adv = (DB.advances || []).find(x => x.id === el.dataset.id);
+    if(!adv) return;
+    if(!confirm('السلفة دي رجعت للخزنة؟')) return;
+    adv.returned = true; adv.returnedDate = todayISO();
+    saveDB(); render();
+  }
   else if(a === 'delete-customer'){
     const c = getCustomer(el.dataset.id);
     if(!c) return;
