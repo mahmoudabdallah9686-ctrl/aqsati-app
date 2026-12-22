@@ -2,7 +2,7 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.9';
+const APP_VERSION = '3.10';
 const APP_VERSION_CODE = 30;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1582,8 +1582,38 @@ function stampChanges(){
     if(!Object.keys(m).length) delete DB.deleted[c];
   });
 }
+let lastSettingsSig = null;
+function settingsSigOf(st){
+  const c = Object.assign({}, st || {}); delete c.updatedAt;
+  return JSON.stringify(cleanSettings(c));
+}
+function stampSettings(){
+  const sig = settingsSigOf(DB.settings);
+  if(lastSettingsSig === null){ lastSettingsSig = sig; return; }
+  if(sig !== lastSettingsSig){
+    DB.settings.updatedAt = Date.now();
+    lastSettingsSig = settingsSigOf(DB.settings);
+  }
+}
+/* دمج الإعدادات: الأحدث بيكسب، ولو الجهاز لسه بإعدادات افتراضية بياخد إعدادات النسخة */
+function mergeSettings(remoteSt){
+  const def = defaultDB().settings;
+  const loc = DB.settings || {};
+  const rem = cleanSettings(remoteSt || {});
+  const out = Object.assign({}, def, loc);
+  const remAt = Number(rem.updatedAt || 0), locAt = Number(loc.updatedAt || 0);
+  Object.keys(rem).forEach(function(k){
+    if(k === 'updatedAt') return;
+    const missing = (out[k] === undefined);
+    const isDefault = (def[k] !== undefined && out[k] === def[k]);
+    if(remAt > locAt || missing || isDefault) out[k] = rem[k];
+  });
+  out.updatedAt = Math.max(remAt, locAt);
+  return out;
+}
 function saveLocal(){
   try{
+    stampSettings();
     stampChanges();
     localStorage.setItem(LS_KEY, JSON.stringify(DB));
   }catch(e){}
@@ -1657,7 +1687,7 @@ function mergeRemoteInto(data){
       else stats.kept++;
     });
   });
-  DB.settings = Object.assign({}, defaultDB().settings, cleanSettings(data && data.settings), DB.settings);
+  DB.settings = mergeSettings(data && data.settings);
   DB.settings.lastSync = now;
   DB.settings.pendingSync = false;
   syncMetaInit();
