@@ -7,7 +7,7 @@ const ORD = ['الأول','الثاني','الثالث','الرابع','الخا
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], partners: [], settlements: [], withdrawals: [], stock: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -26,6 +26,7 @@ function loadDB(){
       DB.partners = Array.isArray(d.partners) ? d.partners : [];
       DB.settlements = Array.isArray(d.settlements) ? d.settlements : [];
       DB.withdrawals = Array.isArray(d.withdrawals) ? d.withdrawals : [];
+      DB.stock = Array.isArray(d.stock) ? d.stock : [];
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -227,6 +228,7 @@ function render(){
   else if(state.view === 'customers'){ title.textContent = 'العملاء'; mainEl().innerHTML = viewCustomers(); }
   else if(state.view === 'month'){ title.textContent = 'مستحق الشهر'; mainEl().innerHTML = viewMonth(); }
   else if(state.view === 'late'){ title.textContent = 'المتأخرين'; mainEl().innerHTML = viewLate(); }
+  else if(state.view === 'stock'){ title.textContent = 'بضاعة الدكان'; mainEl().innerHTML = viewStock(); }
   else if(state.view === 'advances'){ title.textContent = 'السلف'; mainEl().innerHTML = viewAdvances(); }
   else if(state.view === 'partners'){ title.textContent = 'أصحاب المال'; mainEl().innerHTML = viewPartners(); }
   else if(state.view === 'orders'){ title.textContent = 'طلبات قبل الشراء'; mainEl().innerHTML = viewOrders(); }
@@ -390,6 +392,93 @@ function profitAvailable(){
 function withdrawLimit(){
   const m = moneyTotals();
   return Math.max(0, Math.min(profitAvailable(), m.cash));
+}
+
+/* ====== بضاعة الدكان ====== */
+function stockValue(){ return Math.round((DB.stock || []).reduce((a, x) => a + num(x.buy) * num(x.qty), 0)); }
+function stockCount(){ return (DB.stock || []).reduce((a, x) => a + num(x.qty), 0); }
+
+function viewStock(){
+  const items = (DB.stock || []).slice().sort((a, b) => num(b.qty) - num(a.qty));
+  let html = '<div class="hero"><div class="hero-label">قيمة البضاعة في الدكان</div>'
+    + '<div class="hero-value">' + fmt(stockValue()) + ' <small>ج.م</small></div>'
+    + '<div class="hero-sub"><span>عدد القطع: <b>' + stockCount() + '</b></span><span>أصناف: <b>' + items.length + '</b></span></div>'
+    + '</div>';
+  html += '<div class="notice">دي بضاعة عندك جاهزة للبيع. لما تبيع واحدة دوس «بيع» فتنقص من العدد. الحساب ده مش بيدخل في الخزنة — الخزنة بتتحرك وقت الصفقة نفسها.</div>';
+  html += '<button class="btn primary block" data-action="new-stock" style="margin-bottom:12px">+ صنف جديد</button>';
+  if(!items.length){
+    html += '<div class="empty"><span class="big">🏬</span>مفيش بضاعة مسجلة.</div>';
+    return html;
+  }
+  items.forEach(x => {
+    const qty = num(x.qty);
+    const total = r2(num(x.buy) * qty);
+    html += '<div class="card">'
+      + '<div class="cust-top"><span class="cust-name">' + esc(x.name) + '</span>'
+      + (qty <= 0 ? '<span class="badge">خلص</span>' : '<span class="badge soft">' + qty + ' قطعة</span>') + '</div>'
+      + '<div class="money-row">'
+      + '<div class="money-box"><div class="k">سعر الشراء</div><div class="v">' + fmt(x.buy) + '</div></div>'
+      + '<div class="money-box hi"><div class="k">قيمته</div><div class="v">' + fmt(total) + '</div></div>'
+      + '</div>'
+      + (x.note ? '<div class="cust-line" style="margin-top:6px">' + esc(x.note) + '</div>' : '')
+      + '<div class="sheet-actions" style="margin-top:10px">'
+      + '<button class="btn primary" data-action="sell-stock" data-id="' + x.id + '">بيع</button>'
+      + '<button class="btn ghost" data-action="edit-stock" data-id="' + x.id + '">تعديل</button>'
+      + '</div></div>';
+  });
+  return html;
+}
+
+function stockSheet(id){
+  const x = id ? (DB.stock || []).find(y => y.id === id) : null;
+  openSheet('<h2>' + (x ? 'تعديل صنف' : 'صنف جديد في الدكان') + '</h2>'
+    + '<form id="fStock">'
+    + '<div class="field"><label>اسم الصنف</label><input id="stName" required value="' + esc(x ? x.name : '') + '" placeholder="مثال: بوتاجاز 5 شعله"></div>'
+    + '<div class="field-row">'
+    + '<div class="field"><label>سعر الشراء</label><input id="stBuy" type="number" inputmode="decimal" step="0.01" value="' + (x ? x.buy : '') + '" placeholder="0"></div>'
+    + '<div class="field"><label>الكمية</label><input id="stQty" type="number" inputmode="numeric" min="0" value="' + (x ? x.qty : 1) + '"></div>'
+    + '</div>'
+    + '<div class="field"><label>ملاحظة (اختياري)</label><input id="stNote" value="' + esc(x ? x.note : '') + '" placeholder="مثال: في المخزن فوق"></div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
+    + (x ? '<button type="button" class="btn danger block" data-action="del-stock" data-id="' + x.id + '" style="margin-top:8px">حذف الصنف</button>' : '')
+    + '</form>');
+  document.getElementById('fStock').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const name = document.getElementById('stName').value.trim();
+    if(!name) return;
+    const data = {
+      name: name,
+      buy: r2(num(document.getElementById('stBuy').value)),
+      qty: Math.max(0, Math.round(num(document.getElementById('stQty').value))),
+      note: document.getElementById('stNote').value.trim()
+    };
+    if(x) Object.assign(x, data);
+    else DB.stock.push(Object.assign({ id: uid(), addedAt: todayISO(), sales: [] }, data));
+    saveDB(); closeSheet(); render();
+  });
+}
+
+function sellStockSheet(id){
+  const x = (DB.stock || []).find(y => y.id === id);
+  if(!x) return;
+  openSheet('<h2>بيع — ' + esc(x.name) + '</h2>'
+    + '<form id="fSell">'
+    + '<div class="hint" style="margin-bottom:8px">المتاح: <b>' + num(x.qty) + '</b> قطعة</div>'
+    + '<div class="field-row">'
+    + '<div class="field"><label>الكمية</label><input id="slQty" type="number" inputmode="numeric" min="1" value="1"></div>'
+    + '<div class="field"><label>التاريخ</label><input id="slDate" type="date" value="' + todayISO() + '"></div>'
+    + '</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">تم البيع</button></div>'
+    + '</form>');
+  document.getElementById('fSell').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const q = Math.max(1, Math.round(num(document.getElementById('slQty').value)));
+    if(q > num(x.qty)){ alert('الكمية أكبر من اللي في الدكان (' + num(x.qty) + ')'); return; }
+    x.qty = num(x.qty) - q;
+    x.sales = x.sales || [];
+    x.sales.push({ id: uid(), qty: q, date: document.getElementById('slDate').value || todayISO() });
+    saveDB(); closeSheet(); render();
+  });
 }
 
 function viewAdvances(){
@@ -1157,7 +1246,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], withdrawals: d.withdrawals || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], partners: d.partners || [], settlements: d.settlements || [], withdrawals: d.withdrawals || [], stock: d.stock || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -1172,7 +1261,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.5</div>'
+    + '<div class="cust-line">الإصدار 2.6</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1248,7 +1337,7 @@ function mergeById(localArr, remoteArr){
 }
 function applyRemote(data, savedAt){
   const merged = JSON.parse(JSON.stringify(DB));
-  ['customers','deals','payments','advances','orders','partners','settlements','withdrawals'].forEach(function(k){
+  ['customers','deals','payments','advances','orders','partners','settlements','withdrawals','stock'].forEach(function(k){
     merged[k] = mergeById(DB[k], data[k]);
   });
   merged.settings = Object.assign({}, defaultDB().settings, data.settings || {}, DB.settings);
@@ -1348,6 +1437,14 @@ document.addEventListener('click', ev => {
   else if(a === 'del-order'){
     if(!confirm('حذف الطلب ده؟')) return;
     DB.orders = (DB.orders || []).filter(x => x.id !== el.dataset.id);
+    saveDB(); render();
+  }
+  else if(a === 'new-stock'){ stockSheet(null); }
+  else if(a === 'edit-stock'){ stockSheet(el.dataset.id); }
+  else if(a === 'sell-stock'){ sellStockSheet(el.dataset.id); }
+  else if(a === 'del-stock'){
+    if(!confirm('حذف الصنف من الدكان؟')) return;
+    DB.stock = (DB.stock || []).filter(x => x.id !== el.dataset.id);
     saveDB(); render();
   }
   else if(a === 'withdraw-profit'){ withdrawSheet(); }
@@ -1454,7 +1551,7 @@ if(!state.month) state.month = monthKey(new Date());
   tabs.style.gridTemplateColumns = 'repeat(4, 1fr)';
   tabs.style.gap = '2px';
   document.body.style.paddingBottom = '128px';
-  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['advances', '💵', 'سلف'], ['orders', '🛒', 'طلبات'], ['partners', '🤝', 'المال'], ['late', '⏰', 'المتأخرين']];
+  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['advances', '💵', 'سلف'], ['stock', '🏬', 'الدكان'], ['orders', '🛒', 'طلبات'], ['partners', '🤝', 'المال'], ['late', '⏰', 'المتأخرين']];
   defs.forEach(function(d){
     const b = document.createElement('button');
     b.className = 'tab' + (d[0] === 'home' ? ' active' : '');
