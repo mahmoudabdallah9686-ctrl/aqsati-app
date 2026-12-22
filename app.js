@@ -64,6 +64,16 @@ function daysBetween(aISO, bISO){
   if(!a || !b) return 0;
   return Math.round((b - a) / 86400000);
 }
+function monthsBetween(fromISO, toISO){
+  const a = parseISO(fromISO), b = parseISO(toISO);
+  if(!a || !b || b <= a) return 0;
+  let months = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
+  const dim = new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate();
+  const dayFrac = (b.getDate() - Math.min(a.getDate(), dim)) / dim;
+  months += dayFrac;
+  return Math.max(0, r2(months));
+}
+
 function dLabel(isoStr){
   const d = parseISO(isoStr);
   if(!d) return '—';
@@ -592,9 +602,12 @@ function realizedProfit(fromISO, toISO){
   });
   return r2(total);
 }
+function partnerMonths(p){
+  return monthsBetween(p.cycleStart || todayISO(), todayISO());
+}
 function partnerDue(p){
-  const from = p.cycleStart || '2000-01-01';
-  return r2(realizedProfit(from, todayISO()) * (num(p.pct) / 100));
+  const months = partnerMonths(p);
+  return r2(num(p.amount) * (num(p.pct) / 100) * (months / 12));
 }
 function partnerNextCycle(p){
   return addMonths(p.cycleStart || todayISO(), 6);
@@ -611,10 +624,10 @@ function viewPartners(){
     + '<div class="hero-value">' + fmt(money) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>عددهم: <b>' + ps.length + '</b></span><span>التصفية كل ٦ شهور</span></div>'
     + '</div>';
-  html += '<div class="card"><div class="cust-top"><span class="cust-name" style="font-size:16px">إزاي بنحسب الربح</span></div>'
-    + '<div class="tiny" style="margin-top:6px;line-height:1.9">ربح كل صفقة = الإجمالي − سعر الشراء.<br>'
-    + 'الربح المتحقق من الصفقة = ربحها × (اللي اتحصّل منها ÷ إجماليها).<br>'
-    + 'نصيب صاحب المال = مجموع الربح المتحقق في الدورة × نسبته.</div></div>';
+  html += '<div class="card"><div class="cust-top"><span class="cust-name" style="font-size:16px">إزاي بنحسب نصيبه</span></div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">نصيب صاحب المال = <b>المبلغ × النسبة السنوية × (عدد الشهور من آخر تصفية ÷ ١٢)</b>.<br>'
+    + 'مثال: ١٠٠٠٠ ج.م × ٢٥٪ = ٢٥٠٠ في السنة → ١٢٥٠ في الست شهور.<br>'
+    + 'التصفية كل ٦ شهور، والزرار «صرفت» بيسجل الدفعة ويبدأ دورة جديدة.</div></div>';
   html += '<button class="btn primary block" data-action="new-partner" style="margin-bottom:12px">+ صاحب مال جديد</button>';
   if(!ps.length){
     html += '<div class="empty"><span class="big">🤝</span>مفيش أصحاب مال مسجلين.</div>';
@@ -624,8 +637,8 @@ function viewPartners(){
     const due = partnerDue(p);
     const last = lastSettlement(p);
     html += '<div class="card">'
-      + '<div class="cust-top"><span class="cust-name">' + esc(p.name) + '</span><span class="badge soft">' + (num(p.pct) || 0) + '%</span></div>'
-      + '<div class="cust-line">فلوسه: <b>' + fmt(p.amount) + '</b> ج.م • بدأ الدورة ' + dLabel(p.cycleStart) + '</div>'
+      + '<div class="cust-top"><span class="cust-name">' + esc(p.name) + '</span><span class="badge soft">' + (num(p.pct) || 0) + '% سنوي</span></div>'
+      + '<div class="cust-line">فلوسه: <b>' + fmt(p.amount) + '</b> ج.م • بدأ الدورة ' + dLabel(p.cycleStart) + ' (' + partnerMonths(p) + ' شهر)</div>'
       + '<div class="money-row">'
       + '<div class="money-box hi"><div class="k">المستحق دلوقتي</div><div class="v">' + fmt(due) + '</div></div>'
       + '<div class="money-box"><div class="k">آخر تصفية</div><div class="v">' + (last ? fmt(last.amount) : '—') + '</div></div>'
@@ -655,10 +668,10 @@ function partnerSheet(id){
     + '<div class="field"><label>الاسم</label><input id="ptName" required value="' + esc(p ? p.name : '') + '"></div>'
     + '<div class="field-row">'
     + '<div class="field"><label>المبلغ</label><input id="ptAmount" type="number" inputmode="decimal" step="0.01" value="' + (p ? p.amount : '') + '"></div>'
-    + '<div class="field"><label>النسبة %</label><input id="ptPct" type="number" inputmode="decimal" step="0.1" value="' + (p ? p.pct : 25) + '"></div>'
+    + '<div class="field"><label>النسبة السنوية %</label><input id="ptPct" type="number" inputmode="decimal" step="0.1" value="' + (p ? p.pct : 25) + '"></div>'
     + '</div>'
     + '<div class="field"><label>تاريخ بداية الدورة</label><input id="ptStart" type="date" value="' + (p ? p.cycleStart : todayISO()) + '"></div>'
-    + '<div class="hint">الدورة ٦ شهور من تاريخ البداية، والتصفية بتعيد الدورة من يوم التصفية.</div>'
+    + '<div class="hint">النسبة سنوية على المبلغ. الدورة ٦ شهور من تاريخ البداية، والتصفية بتعيد الدورة من يوم التصفية.</div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
     + (p ? '<button type="button" class="btn danger block" data-action="del-partner" data-id="' + p.id + '" style="margin-top:8px">حذف</button>' : '')
     + '</form>');
@@ -682,10 +695,10 @@ function settleSheet(id){
   const p = (DB.partners || []).find(x => x.id === id);
   if(!p) return;
   const due = partnerDue(p);
-  const from = p.cycleStart || '2000-01-01';
-  const profit = realizedProfit(from, todayISO());
+  const from = p.cycleStart || todayISO();
+  const months = partnerMonths(p);
   openSheet('<h2>تصفية — ' + esc(p.name) + '</h2>'
-    + '<div class="notice">الربح المتحقق في الدورة: <b>' + fmt(profit) + '</b> ج.م<br>نصيبه (' + (num(p.pct) || 0) + '%): <b>' + fmt(due) + '</b> ج.م</div>'
+    + '<div class="notice">' + fmt(p.amount) + ' ج.م × ' + (num(p.pct) || 0) + '% سنوي × (' + months + ' شهر ÷ ١٢)<br>المستحق: <b>' + fmt(due) + '</b> ج.م</div>'
     + '<form id="fSettle">'
     + '<div class="field"><label>المبلغ اللي هتصرفه</label><input id="stAmt" type="number" inputmode="decimal" step="0.01" value="' + due + '"></div>'
     + '<div class="field"><label>التاريخ</label><input id="stDate" type="date" value="' + todayISO() + '"></div>'
@@ -1064,7 +1077,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 1.7</div>'
+    + '<div class="cust-line">الإصدار 1.8</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
