@@ -740,7 +740,8 @@ function settingsSheet(){
     + '<button class="btn ghost block" data-action="export" style="margin-bottom:8px">تنزيل نسخة احتياطية</button>'
     + '<label class="btn ghost block" style="text-align:center;margin-bottom:8px">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="save-settings">حفظ</button><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>'
-    + '<div class="tiny" style="margin-top:14px;text-align:center">أقساطي — البيانات على موبايلك بس</div>');
+    + '<button class="btn ghost block" data-action="about" style="margin-top:10px">عن التطبيق</button>'
+    + '<div class="tiny" style="margin-top:14px;text-align:center">أقساطي — محمود عبدالله</div>');
   document.getElementById('importFile').addEventListener('change', ev => {
     const f = ev.target.files && ev.target.files[0];
     if(!f) return;
@@ -757,6 +758,18 @@ function settingsSheet(){
     };
     r.readAsText(f);
   });
+}
+
+function aboutSheet(){
+  openSheet('<h2>عن التطبيق</h2>'
+    + '<div class="card" style="margin-bottom:10px">'
+    + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
+    + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
+    + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
+    + '<div class="cust-line">الإصدار 1.3</div>'
+    + '</div>'
+    + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
+    + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
 }
 
 function exportBackup(){
@@ -822,6 +835,7 @@ document.addEventListener('click', ev => {
   else if(a === 'add-note'){ noteSheet(el.dataset.id); }
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
+  else if(a === 'about'){ aboutSheet(); }
   else if(a === 'new-adv'){ advanceSheet(); }
   else if(a === 'return-adv'){
     const adv = (DB.advances || []).find(x => x.id === el.dataset.id);
