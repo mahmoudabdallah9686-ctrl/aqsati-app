@@ -157,19 +157,17 @@ function moneyTotals(){
   const openAdv = (DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
   const payouts = (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0);
   const withdrawn = (DB.withdrawals || []).reduce((a, x) => a + num(x.amount), 0);
-  const cashSales = cashSalesTotal();
-  const cashSalesCost = r2((DB.cashSales || []).reduce((a, x) => a + num(x.cost), 0));
+
   return {
     advances: Math.round(openAdv),
     payouts: Math.round(payouts),
     withdrawn: Math.round(withdrawn),
     owed: Math.round(owed),
     collected: Math.round(collected),
-    purchases: Math.round(purchases + cashSalesCost),
+    purchases: Math.round(purchases),
     capital: Math.round(capital),
     adj: Math.round(adj),
-    cashSales: Math.round(cashSales),
-    cash: Math.round(capital + collected - purchases - cashSalesCost + adj - openAdv - payouts - withdrawn + cashSales)
+    cash: Math.round(capital + collected - purchases + adj - openAdv - payouts - withdrawn)
   };
 }
 
@@ -436,7 +434,7 @@ function viewStock(){
     + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
     + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
     + '</div></div>';
-  html += '<div class="notice">دي بضاعة عندك جاهزة للبيع. دوس «بيع» واختار كاش ولا تقسيط، واكتب السعر اللي اتفقت عليه — والكمية تنقص لوحدها. البيع الكاش بيدخل الخزنة على طول، والتقسيط بيفتح صفقة على العميل.</div>';
+  html += '<div class="notice">الدكان <b>للمعلومة بس</b>: تعرف المنتج بيتجاب بكام ويتباع بكام، وتبلّغ السعر لأي حد يسألك. مش داخل في حساب الأرباح ولا في نصيب أصحاب المال ولا في الخزنة.<br>دوس «بيع» واختار كاش ولا تقسيط واكتب السعر اللي اتفقت عليه — الكمية تنقص لوحدها. التقسيط بيفتح صفقة على العميل (دي بتحسب عادي)، والكاش بيتسجل هنا للمعلومة.</div>';
   html += '<button class="btn primary block" data-action="new-stock" style="margin-bottom:12px">+ صنف جديد</button>';
   if(!items.length){
     html += '<div class="empty"><span class="big">🏬</span>مفيش بضاعة مسجلة.</div>';
@@ -444,7 +442,7 @@ function viewStock(){
   }
   const cs = (DB.cashSales || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
   if(cs.length){
-    html += '<div class="section-title">بيع كاش</div>';
+    html += '<div class="section-title">بيع كاش (للمعلومة — مش داخل في الخزنة)</div>';
     cs.slice(0, 12).forEach(s2 => {
       html += '<div class="pay-row"><span>' + dLabel(s2.date) + ' — ' + esc(s2.name) + (num(s2.qty) > 1 ? ' ×' + num(s2.qty) : '') + '</span>'
         + '<span><b>' + fmt(s2.price) + '</b> ج.م <span class="tiny">(مكسب ' + fmt(s2.profit) + ')</span> '
@@ -666,16 +664,13 @@ function viewCash(){
     + '<div class="money-box"><div class="k">رأس المال الابتدائي</div><div class="v">' + fmt(m.capital) + '</div></div>'
     + '<div class="money-box red"><div class="k">فلوس الأجهزة (شراء)</div><div class="v">' + fmt(m.purchases) + '</div></div>'
     + '</div>'
-    + '<div class="money-row">'
-    + '<div class="money-box"><div class="k">بيع كاش من الدكان</div><div class="v">' + fmt(m.cashSales) + '</div></div>'
-    + '<div class="money-box"><div class="k">مكسبه</div><div class="v">' + fmt(cashSalesProfit()) + '</div></div>'
-    + '</div>'
+
     + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">تعديل الخزنة</button>'
     + '<button class="btn ghost block" data-action="set-capital" style="margin-top:8px">تعديل رأس المال الابتدائي</button>'
     + '</div>';
   html += '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">الحساب</span></div>'
-    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) + بيع كاش من الدكان − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
   const realized = totalRealizedProfit();
@@ -885,10 +880,6 @@ function orderBuySheet(orderId){
 /* ====== أصحاب المال ====== */
 function realizedProfit(fromISO, toISO){
   let total = 0;
-  (DB.cashSales || []).forEach(s => {
-    const dt = s.date || '';
-    if(dt >= fromISO && dt <= toISO) total += num(s.profit);
-  });
   DB.deals.forEach(d => {
     const dealTotal = num(d.total);
     const dealProfit = r2(dealTotal - num(d.buy));
@@ -1426,7 +1417,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 2.9</div>'
+    + '<div class="cust-line">الإصدار 3.0</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
