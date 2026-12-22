@@ -2,7 +2,7 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.10';
+const APP_VERSION = '3.11';
 const APP_VERSION_CODE = 30;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1462,36 +1462,78 @@ function dealMenu(dealId){
     + '</div>');
 }
 
+function menuRow(act, icon, title, sub){
+  return '<button class="card" data-action="' + act + '" style="width:100%;text-align:right;display:block;margin-bottom:8px">'
+    + '<div style="display:flex;align-items:center;gap:10px">'
+    + '<span style="font-size:20px;line-height:1">' + icon + '</span>'
+    + '<div style="flex:1"><div class="cust-name" style="font-size:15px">' + title + '</div>'
+    + (sub ? '<div class="cust-line">' + sub + '</div>' : '') + '</div>'
+    + '<span style="color:var(--muted);font-size:18px">&#8249;</span>'
+    + '</div></button>';
+}
+function backRow(){ return '<button class="btn ghost block" data-action="settings-menu" style="margin-top:12px">رجوع</button>'; }
+
 function settingsSheet(){
-  const days = Number(DB.settings.reminderDays) || 2;
   openSheet('<h2>الإعدادات</h2>'
+    + menuRow('settings-sync', '☁️', 'السيرفر', syncConfigured() ? 'مفعّل — بيرفع وينزّل لوحده' : 'مش مفعّل')
+    + menuRow('settings-backup', '💾', 'النسخة الاحتياطية', 'تنزيل نسخة أو استرجاع من ملف')
+    + menuRow('settings-notif', '🔔', 'التنبيهات ونسبة الربح', 'كام يوم قبل القسط والنسبة الافتراضية')
+    + menuRow('settings-lock', '🔒', 'القفل', lockOn() ? 'شغال' : 'مقفول')
+    + menuRow('settings-update', '⬇️', 'التحديث', 'إنت على النسخة ' + APP_VERSION)
+    + menuRow('settings-about', 'ℹ️', 'عن التطبيق', 'أقساطي — محمود عبدالله')
+    + '<button class="btn ghost block" data-action="close-sheet" style="margin-top:6px">إغلاق</button>');
+}
+
+function syncSheet(){
+  openSheet('<h2>السيرفر</h2>'
+    + '<div class="hint" style="margin-bottom:8px">لو عندك سيرفر مفعّل، البيانات بتترفع عليه أوتوماتيك وبتنزل منه على أي موبايل أو لابتوب. المفتاح بيتحفظ على الموبايل بس ومش بيتبعت جوه النسخة.' + (DB.settings.pendingSync ? '<br><b>في تعديلات مستنية تترفع أول ما النت يرجع.</b>' : '') + '</div>'
+    + '<div class="field"><label>رابط السيرفر</label><input id="sSyncUrl" placeholder="https://..." value="' + esc(DB.settings.syncUrl || '') + '"></div>'
+    + '<div class="field"><label>المفتاح</label><input id="sSyncKey" placeholder="المفتاح السري" value="' + esc(DB.settings.syncKey || '') + '"></div>'
+    + '<button class="btn primary block" data-action="save-settings">حفظ</button>'
+    + '<div class="sheet-actions" style="margin-top:8px"><button type="button" class="btn ghost" data-action="sync-push">ارفع دلوقتي</button><button type="button" class="btn ghost" data-action="sync-pull">نزّل من السيرفر</button></div>'
+    + backRow());
+}
+
+function backupSheet(){
+  openSheet('<h2>النسخة الاحتياطية</h2>'
+    + '<div class="hint" style="margin-bottom:8px">البيانات محفوظة على الموبايل بس. خد نسخة كل فترة عشان متضيعش لو مسحت التطبيق أو غيّرت الموبايل.</div>'
+    + '<button class="btn primary block" data-action="export" style="margin-bottom:8px">تنزيل نسخة احتياطية</button>'
+    + '<label class="btn ghost block" style="text-align:center">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
+    + backRow());
+  bindImport();
+}
+
+function notifSheet(){
+  const days = Number(DB.settings.reminderDays) || 2;
+  openSheet('<h2>التنبيهات ونسبة الربح</h2>'
     + '<div class="field"><label>التنبيه قبل ميعاد القسط بكام يوم</label><input id="sDays" type="number" inputmode="numeric" min="0" max="30" value="' + days + '"></div>'
     + '<div class="field"><label>نسبة الربح الافتراضية %</label><input id="sProfit" type="number" inputmode="decimal" step="0.1" min="0" value="' + (Number(DB.settings.profitPct) || 0) + '"></div>'
     + '<div class="hint" style="margin-bottom:10px">التطبيق بينبهك جوه نفسه أول ما تفتحه، وبإشعار على الموبايل لو وافقت على الإشعارات.</div>'
     + '<button class="btn ghost block" data-action="enable-notif" style="margin-bottom:8px">تفعيل إشعارات الموبايل</button>'
-    + '<div class="section-title">نسخة احتياطية</div>'
-    + '<div class="hint" style="margin-bottom:8px">البيانات محفوظة على الموبايل بس. خد نسخة كل فترة عشان متضيعش لو مسحت التطبيق أو غيّرت الموبايل.</div>'
-    + '<button class="btn ghost block" data-action="export" style="margin-bottom:8px">تنزيل نسخة احتياطية</button>'
-    + '<label class="btn ghost block" style="text-align:center;margin-bottom:8px">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
-    + '<div class="sheet-actions"><button class="btn primary" data-action="save-settings">حفظ</button><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>'
-    + '<div class="section-title">التحديث</div>'
-    + '<div class="hint" style="margin-bottom:8px">إنت على النسخة <b>' + APP_VERSION + '</b>. دوس «دور على تحديث» ولو فيه جديد هينزّله ويثبته فوق القديم من غير ما بياناتك تتمسح.</div>'
-    + '<button class="btn ghost block" data-action="check-update" style="margin-bottom:8px">دور على تحديث</button>'
-    + '<div class="section-title">قفل التطبيق</div>'
+    + '<button class="btn primary block" data-action="save-settings">حفظ</button>'
+    + backRow());
+}
+
+function lockSheet(){
+  openSheet('<h2>القفل</h2>'
     + (lockOn()
       ? '<div class="hint" style="margin-bottom:8px">القفل شغال — التطبيق بيطلب الكود كل ما تفتحه أو ترجع له.</div>'
         + '<button class="btn ghost block" data-action="change-pin" style="margin-bottom:8px">تغيير الكود</button>'
         + '<button class="btn ghost block" data-action="show-recovery" style="margin-bottom:8px">كود الاسترجاع</button>'
-        + '<button class="btn danger block" data-action="lock-off" style="margin-bottom:8px">إلغاء القفل</button>'
+        + '<button class="btn danger block" data-action="lock-off">إلغاء القفل</button>'
       : '<div class="hint" style="margin-bottom:8px">مفيش قفل دلوقتي. لو عملت كود من 4 أرقام، التطبيق هيطلبه كل ما تفتحه.</div>'
-        + '<button class="btn primary block" data-action="lock-on" style="margin-bottom:8px">تفعيل القفل</button>')
-    + '<div class="section-title">نسخة على السيرفر</div>'
-    + '<div class="hint" style="margin-bottom:8px">لو عندك سيرفر مفعّل، البيانات بتترفع عليه أوتوماتيك وبتنزل منه على أي موبايل أو لابتوب. المفتاح بيتحفظ على الموبايل بس ومش بيتبعت جوه النسخة.' + (DB.settings.pendingSync ? '<br><b>في تعديلات مستنية تترفع أول ما النت يرجع.</b>' : '') + '</div>'
-    + '<div class="field"><label>رابط السيرفر</label><input id="sSyncUrl" placeholder="https://..." value="' + esc(DB.settings.syncUrl || '') + '"></div>'
-    + '<div class="field"><label>المفتاح</label><input id="sSyncKey" placeholder="المفتاح السري" value="' + esc(DB.settings.syncKey || '') + '"></div>'
-    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="sync-push">ارفع دلوقتي</button><button type="button" class="btn ghost" data-action="sync-pull">نزّل من السيرفر</button></div>'
-    + '<button class="btn ghost block" data-action="about" style="margin-top:10px">عن التطبيق</button>'
-    + '<div class="tiny" style="margin-top:14px;text-align:center">أقساطي — محمود عبدالله</div>');
+        + '<button class="btn primary block" data-action="lock-on">تفعيل القفل</button>')
+    + backRow());
+}
+
+function updateSheet(){
+  openSheet('<h2>التحديث</h2>'
+    + '<div class="hint" style="margin-bottom:8px">إنت على النسخة <b>' + APP_VERSION + '</b>. دوس «دور على تحديث» ولو فيه جديد هينزّله ويثبته فوق القديم من غير ما بياناتك تتمسح.</div>'
+    + '<button class="btn primary block" data-action="check-update">دور على تحديث</button>'
+    + backRow());
+}
+
+function bindImport(){
   document.getElementById('importFile').addEventListener('change', ev => {
     const f = ev.target.files && ev.target.files[0];
     if(!f) return;
@@ -1518,8 +1560,8 @@ function aboutSheet(){
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
     + '<div class="cust-line">الإصدار ' + APP_VERSION + '</div>'
     + '</div>'
-    + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
-    + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
+    + '<div class="hint">بياناتك محفوظة على موبايلك. لو فعّلت «السيرفر»، نسخة منها بتترفع على السيرفر بتاعك إنت بس. خد نسخة احتياطية كل فترة.</div>'
+    + '<div class="sheet-actions"><button class="btn ghost" data-action="settings-menu">رجوع</button></div>');
 }
 
 function exportBackup(){
@@ -1769,6 +1811,13 @@ document.addEventListener('click', ev => {
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
   else if(a === 'about'){ aboutSheet(); }
+  else if(a === 'settings-menu'){ settingsSheet(); }
+  else if(a === 'settings-sync'){ syncSheet(); }
+  else if(a === 'settings-backup'){ backupSheet(); }
+  else if(a === 'settings-notif'){ notifSheet(); }
+  else if(a === 'settings-lock'){ lockSheet(); }
+  else if(a === 'settings-update'){ updateSheet(); }
+  else if(a === 'settings-about'){ aboutSheet(); }
   else if(a === 'sync-push'){ const u=document.getElementById('sSyncUrl'), k=document.getElementById('sSyncKey'); if(u) DB.settings.syncUrl=u.value.trim(); if(k) DB.settings.syncKey=k.value.trim(); saveDB(); syncPush(true); }
   else if(a === 'sync-pull'){ const u=document.getElementById('sSyncUrl'), k=document.getElementById('sSyncKey'); if(u) DB.settings.syncUrl=u.value.trim(); if(k) DB.settings.syncKey=k.value.trim(); saveDB(); syncPull(true); }
   else if(a === 'new-partner'){ partnerSheet(null); }
@@ -1911,7 +1960,7 @@ document.addEventListener('click', ev => {
   else if(a === 'lock-off'){
     if(!confirm('إلغاء القفل؟ التطبيق هيبقى مفتوح لأي حد يمسك الموبايل.')) return;
     DB.settings.lockEnabled = false;
-    saveDB(); closeSheet(); settingsSheet();
+    saveDB(); closeSheet(); lockSheet();
   }
   else if(a === 'show-recovery'){ showRecoverySheet(); }
   else if(a === 'export'){ exportBackup(); }
@@ -1925,6 +1974,7 @@ document.getElementById('sheetWrap').addEventListener('click', ev => {
   if(ev.target.id === 'sheetWrap') closeSheet();
 });
 document.getElementById('btnSettings').addEventListener('click', settingsSheet);
+document.getElementById('btnSync').addEventListener('click', syncSheet);
 
 /* ====== بدء التشغيل ====== */
 loadDB();
