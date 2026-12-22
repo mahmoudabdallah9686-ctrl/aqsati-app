@@ -638,14 +638,28 @@ function sellStockSheet(id){
   });
 }
 
+function advDueInfo(x){
+  const due = x && x.dueDate;
+  if(!due) return { label: 'مفيش تاريخ رجوع', cls: '', days: null };
+  const d = daysBetween(todayISO(), due);
+  if(d < 0) return { label: 'متأخر ' + Math.abs(d) + ' يوم', cls: 'red', days: d };
+  if(d === 0) return { label: 'المفروض يرجع النهاردة', cls: 'amber', days: 0 };
+  return { label: 'باقي ' + d + ' يوم — ' + dLabel(due), cls: '', days: d };
+}
 function viewAdvances(){
   const advs = DB.advances || [];
-  const open = advs.filter(x => !x.returned);
+  const open = advs.filter(x => !x.returned).slice().sort((a, b) => {
+    const da = a.dueDate || '9999-12-31', db = b.dueDate || '9999-12-31';
+    return da < db ? -1 : da > db ? 1 : 0;
+  });
   const closed = advs.filter(x => x.returned);
   const openTotal = open.reduce((a, x) => a + num(x.amount), 0);
+  const lateAdv = open.filter(x => x.dueDate && x.dueDate < todayISO());
+  const lateAdvTotal = lateAdv.reduce((a, x) => a + num(x.amount), 0);
   let html = '<div class="hero"><div class="hero-label">السلف اللي عليك</div>'
     + '<div class="hero-value">' + fmt(openTotal) + ' <small>ج.م</small></div>'
-    + '<div class="hero-sub"><span>سلف مفتوحة: <b>' + open.length + '</b></span><span>اترجعت: <b>' + closed.length + '</b></span></div>'
+    + '<div class="hero-sub"><span>سلف مفتوحة: <b>' + open.length + '</b></span><span>اترجعت: <b>' + closed.length + '</b></span>'
+    + (lateAdvTotal > 0 ? '<span>متأخر: <b>' + fmt(lateAdvTotal) + '</b> ج.م</span>' : '') + '</div>'
     + '</div>';
   html += '<div class="notice">السلفة بتتخصم من الخزنة، ويفضل مذكّر بيه لحد ما تدوس «رجعت» فيرجع المبلغ للخزنة.</div>';
   html += '<button class="btn primary block" data-action="new-adv" style="margin-bottom:12px">+ سلفة جديدة</button>';
@@ -653,9 +667,14 @@ function viewAdvances(){
     html += '<div class="empty"><span class="big">💵</span>مفيش سلف مفتوحة.</div>';
   }
   open.forEach(x => {
+    const di = advDueInfo(x);
     html += '<div class="card"><div class="cust-top"><span class="cust-name">' + fmt(x.amount) + ' ج.م</span>'
-      + '<button class="mini go" data-action="return-adv" data-id="' + x.id + '">رجعت</button></div>'
-      + '<div class="cust-line">' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + ' • لسه عليك</div></div>';
+      + (di.cls ? '<span class="badge">' + di.label + '</span>' : '<button class="mini go" data-action="return-adv" data-id="' + x.id + '">رجعت</button>') + '</div>'
+      + '<div class="cust-line">' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + ' • لسه عليك'
+      + (di.cls ? '' : ' • ' + di.label) + '</div>'
+      + (di.cls ? '<div class="sheet-actions" style="margin-top:8px"><button class="mini go" data-action="return-adv" data-id="' + x.id + '">رجعت</button>'
+        + '<button class="mini ghost" data-action="edit-adv-due" data-id="' + x.id + '">تغيير التاريخ</button></div>' : '')
+      + '</div>';
   });
   if(closed.length){
     html += '<div class="section-title">سلف رجعت</div>';
@@ -717,9 +736,10 @@ function viewCash(){
     html += '<div class="empty" style="padding:12px">مفيش سلف مفتوحة.</div>';
   }
   open.forEach(x => {
+    const di = advDueInfo(x);
     html += '<div class="card"><div class="cust-top"><span class="cust-name">' + fmt(x.amount) + ' ج.م</span>'
       + '<button class="mini go" data-action="return-adv" data-id="' + x.id + '">رجعت</button></div>'
-      + '<div class="cust-line">' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + ' • لسه عليك</div></div>';
+      + '<div class="cust-line">' + dLabel(x.date) + (x.note ? ' — ' + esc(x.note) : '') + ' • لسه عليك • ' + di.label + '</div></div>';
   });
   html += '<button class="btn ghost block" data-action="new-adv">+ سلفة جديدة</button>';
   if(closed.length){
@@ -1293,15 +1313,16 @@ function advanceSheet(){
     + '<form id="fAdv">'
     + '<div class="field"><label>المبلغ</label><input id="advAmt" type="number" inputmode="decimal" step="0.01" required placeholder="0"></div>'
     + '<div class="field"><label>التاريخ</label><input id="advDate" type="date" value="' + todayISO() + '"></div>'
+    + '<div class="field"><label>تاريخ الرجوع المتوقع (اختياري)</label><input id="advDue" type="date"></div>'
     + '<div class="field"><label>ملاحظة (اختياري)</label><input id="advNote" placeholder="مثال: خدت فلوس للبيت"></div>'
-    + '<div class="hint">المبلغ بيتخصم من الخزنة، ويفضل عليك لحد ما تدوس «رجعت».</div>'
+    + '<div class="hint">المبلغ بيتخصم من الخزنة، ويفضل عليك لحد ما تدوس «رجعت». لو حطيت تاريخ رجوع، التطبيق هيوريك مين مستحق إمتى.</div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ السلفة</button></div>'
     + '</form>');
   document.getElementById('fAdv').addEventListener('submit', ev => {
     ev.preventDefault();
     const amt = r2(num(document.getElementById('advAmt').value));
     if(amt <= 0) return;
-    DB.advances.push({ id: uid(), amount: amt, date: document.getElementById('advDate').value || todayISO(), note: document.getElementById('advNote').value.trim(), returned: false });
+    DB.advances.push({ id: uid(), amount: amt, date: document.getElementById('advDate').value || todayISO(), dueDate: document.getElementById('advDue').value || '', note: document.getElementById('advNote').value.trim(), returned: false });
     saveDB(); closeSheet(); render();
   });
 }
@@ -1475,7 +1496,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.6</div>'
+    + '<div class="cust-line">الإصدار 3.7</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1749,6 +1770,16 @@ document.addEventListener('click', ev => {
     saveDB(); render();
   }
   else if(a === 'new-adv'){ advanceSheet(); }
+  else if(a === 'edit-adv-due'){
+    const adv1 = (DB.advances || []).find(x => x.id === el.dataset.id);
+    if(!adv1) return;
+    const v = prompt('تاريخ الرجوع المتوقع (سنة-شهر-يوم)، أو سيبها فاضية لو مش عارف:', adv1.dueDate || '');
+    if(v === null) return;
+    const t = (v || '').trim();
+    if(t && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(t)){ alert('اكتب التاريخ بالشكل ده: 2026-12-25'); return; }
+    adv1.dueDate = t;
+    saveDB(); render();
+  }
   else if(a === 'return-adv'){
     const adv = (DB.advances || []).find(x => x.id === el.dataset.id);
     if(!adv) return;
