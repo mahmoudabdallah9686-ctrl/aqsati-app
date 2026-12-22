@@ -338,7 +338,7 @@ function dealCard(d){
     + '<div class="progress"><i style="width:' + pct + '%"></i></div>'
     + '<div class="deal-meta" style="margin-top:6px">سعر الشراء ' + fmt(d.buy) + ' • مقدم ' + fmt(d.down)
     + (num(d.buy) > 0 ? ' • الباقي ' + fmt(r2(num(d.buy) - num(d.down))) : '')
-    + (num(d.buy) > 0 ? ' • ربح ' + (num(d.rate) || 0) + '% على ' + (num(d.months) || rows.length) + ' شهر (' + (num(d.profitPct) || 0) + '% سنوي)' : '')
+    + (num(d.buy) > 0 ? ' • ربح ' + (num(d.rate) || 0) + '% على ' + (num(d.months) || rows.length) + ' شهر (تعادل ' + (num(d.annualEq) || 0) + '% سنوي)' : '')
     + ' • ' + rows.length + ' قسط</div>';
 
   rows.forEach((r, ri) => {
@@ -496,13 +496,15 @@ function dealSheet(cid){
     + '<div class="field"><label>سعر الشراء (اللي دفعته)</label><input id="dBuy" type="number" inputmode="decimal" step="0.01" placeholder="0"></div>'
     + '<div class="field"><label>المقدم</label><input id="dDown" type="number" inputmode="decimal" step="0.01" value="0"></div>'
     + '</div>'
-    + '<div class="field"><label>نسبة الربح % (على الباقي بعد المقدم)</label>'
+    + '<div class="field"><label>نسبة الربح % (على الباقي بعد المقدم مباشرة)</label>'
     + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    + '<button type="button" class="pctbtn" data-pct="15">15%</button>'
+    + '<button type="button" class="pctbtn" data-pct="20">20%</button>'
     + '<button type="button" class="pctbtn" data-pct="30">30%</button>'
     + '<button type="button" class="pctbtn" data-pct="35">35%</button>'
     + '<input id="dPct" type="number" inputmode="decimal" step="0.1" value="' + defPct + '" style="flex:1;min-width:90px" aria-label="نسبة ربح مخصصة">'
     + '</div>'
-    + '<div class="hint">دوس 30% أو 35%، أو اكتب نسبة مخصصة في الخانة.</div>'
+    + '<div class="hint">اختار 15% أو 20% أو 30% أو 35%، أو اكتب نسبة مخصصة في الخانة.</div>'
     + '</div>'
     + '<div class="notice" id="dCalc" style="margin:10px 0"></div>'
     + '<div class="field-row">'
@@ -513,7 +515,7 @@ function dealSheet(cid){
     + '<div class="field"><label>تاريخ أول قسط</label><input id="dFirst" type="date" value="' + first + '"></div>'
     + '<div class="field"><label>مبلغ القسط</label><input id="dAmount" type="number" inputmode="decimal" step="0.01" placeholder="بيتحسب لوحده"></div>'
     + '</div>'
-    + '<div class="hint">الطريقة: المقدم بيتخصم من سعر الشراء، ونسبة الربح بتتحسب على الباقي، والناتج بيتقسم على الشهور. تقدر تعدل مبلغ القسط بإيدك، وبعد الحفظ تعدل أي قسط لوحده.</div>'
+    + '<div class="hint">الطريقة: المقدم بيتخصم من سعر الشراء، والنسبة اللي تختارها بتتحسب على الباقي على طول، والناتج بيتقسم على الشهور. تقدر تعدل مبلغ القسط بإيدك، وبعد الحفظ تعدل أي قسط لوحده.</div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ الصفقة</button></div>'
     + '</form>');
   const el = id => document.getElementById(id);
@@ -524,7 +526,8 @@ function dealSheet(cid){
     const n = Math.max(1, Math.round(num(el('dCount').value) || 1));
     const every = Math.max(1, Math.round(num(el('dEvery').value) || 1));
     const months = n * every;
-    const rate = r2(pct * months / 12);
+    const rate = pct;
+    const annualEq = months > 0 ? r2(pct * 12 / months) : pct;
     const rem = Math.max(0, r2(buy - down));
     const profit = r2(rem * rate / 100);
     const base = r2(rem + profit);
@@ -532,13 +535,13 @@ function dealSheet(cid){
     if(!touched) el('dAmount').value = base > 0 ? String(r2(base / n)) : '';
     const amt = num(el('dAmount').value);
     const total = touched ? r2(down + amt * n) : r2(down + base);
-    return { buy: buy, down: down, pct: pct, n: n, every: every, months: months, rate: rate, rem: rem, profit: profit, base: base, amt: amt, total: total, touched: touched };
+    return { buy: buy, down: down, pct: pct, n: n, every: every, months: months, rate: rate, annualEq: annualEq, rem: rem, profit: profit, base: base, amt: amt, total: total, touched: touched };
   };
   const showCalc = () => {
     const c = compute();
     el('dCalc').innerHTML = c.buy > 0
       ? ('سعر الشراء <b>' + fmt(c.buy) + '</b> − مقدم <b>' + fmt(c.down) + '</b> = <b>' + fmt(c.rem) + '</b> ج.م<br>'
-        + 'المدة ' + c.months + ' شهر • النسبة المطبقة <b>' + c.rate + '%</b> (من ' + c.pct + '% في السنة)<br>'
+        + 'المدة ' + c.months + ' شهر • النسبة <b>' + c.rate + '%</b> على الباقي (تعادل ' + c.annualEq + '% في السنة)<br>'
         + '+ ربح <b>' + fmt(c.profit) + '</b> ج.م = <b>' + fmt(c.base) + '</b> ج.م على ' + c.n + ' قسط<br>'
         + 'الإجمالي اللي هيتحصل: <b>' + fmt(c.total) + '</b> ج.م • القسط: <b>' + fmt(c.amt) + '</b> ج.م')
       : 'اكتب سعر الشراء والمقدم عشان الحساب يظهر.';
@@ -583,7 +586,7 @@ function dealSheet(cid){
     }
     const deal = {
       id: uid(), customerId: cid, item: el('dItem').value.trim(),
-      buy: r2(c.buy), down: r2(c.down), profitPct: c.pct, months: c.months, rate: c.rate,
+      buy: r2(c.buy), down: r2(c.down), profitPct: c.pct, months: c.months, rate: c.rate, annualEq: c.annualEq,
       base: target, total: r2(c.down + target), installments: insts, createdAt: todayISO()
     };
     DB.deals.push(deal);
