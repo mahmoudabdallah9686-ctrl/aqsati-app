@@ -938,7 +938,7 @@ if(!state.month) state.month = monthKey(new Date());
 render();
 checkNotifications();
 
-if('serviceWorker' in navigator){
+if('serviceWorker' in navigator && !(window.Native && window.Native.platform)){
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
   });
