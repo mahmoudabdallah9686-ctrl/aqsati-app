@@ -7,7 +7,7 @@ const ORD = ['الأول','الثاني','الثالث','الرابع','الخا
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
-function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
+function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], orders: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
 let DB = defaultDB();
 const state = { view: 'home', customerId: null, month: '', query: '' };
 
@@ -22,6 +22,7 @@ function loadDB(){
       DB.deals = Array.isArray(d.deals) ? d.deals : [];
       DB.payments = Array.isArray(d.payments) ? d.payments : [];
       DB.advances = Array.isArray(d.advances) ? d.advances : [];
+      DB.orders = Array.isArray(d.orders) ? d.orders : [];
       DB.settings = Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {});
     }
   }catch(e){ console.warn('load failed', e); }
@@ -134,7 +135,7 @@ function moneyTotals(){
   DB.deals.forEach(d => {
     owed += dealRemaining(d);
     collected += num(d.down) + paidOf(d.id);
-    purchases += num(d.buy);
+    if(!d.paidFromCustomer) purchases += num(d.buy);
   });
   const capital = num(DB.settings.capital);
   const adj = num(DB.settings.cashAdjust);
@@ -209,6 +210,7 @@ function render(){
   else if(state.view === 'customers'){ title.textContent = 'العملاء'; mainEl().innerHTML = viewCustomers(); }
   else if(state.view === 'month'){ title.textContent = 'مستحق الشهر'; mainEl().innerHTML = viewMonth(); }
   else if(state.view === 'late'){ title.textContent = 'المتأخرين'; mainEl().innerHTML = viewLate(); }
+  else if(state.view === 'orders'){ title.textContent = 'طلبات قبل الشراء'; mainEl().innerHTML = viewOrders(); }
   else if(state.view === 'cash' || state.view === 'summary'){ title.textContent = 'الخزنة'; mainEl().innerHTML = viewCash(); }
   else if(state.view === 'customer'){ const c = getCustomer(state.customerId); title.textContent = c ? c.name : 'عميل'; mainEl().innerHTML = c ? viewCustomer(c) : viewHome(); }
   window.scrollTo(0, 0);
@@ -339,7 +341,7 @@ function dealCard(d){
     + '<div class="deal-meta" style="margin-top:6px">سعر الشراء ' + fmt(d.buy) + ' • مقدم ' + fmt(d.down)
     + (num(d.buy) > 0 ? ' • الباقي ' + fmt(r2(num(d.buy) - num(d.down))) : '')
     + (num(d.buy) > 0 ? ' • ربح ' + (num(d.rate) || 0) + '% على ' + (num(d.months) || rows.length) + ' شهر (تعادل ' + (num(d.annualEq) || 0) + '% سنوي)' : '')
-    + ' • ' + rows.length + ' قسط</div>';
+    + ' • ' + rows.length + ' قسط' + (d.paidFromCustomer ? ' • اتدفع من فلوس العميل' : '') + '</div>';
 
   rows.forEach((r, ri) => {
     const label = r.status === 'paid' ? 'مدفوع' : r.status === 'late' ? ('متأخر ' + Math.abs(daysBetween(todayISO(), r.due)) + ' يوم') : r.status === 'partial' ? 'مدفوع جزء' : '';
@@ -402,6 +404,172 @@ function viewCash(){
     });
   }
   return html;
+}
+
+/* ====== طلبات قبل الشراء ====== */
+function orderPaid(o){ return (o.payments || []).reduce((a, p) => a + num(p.amount), 0); }
+function orderRemaining(o){ return Math.max(0, r2(num(o.price) - orderPaid(o))); }
+function activeOrders(){ return (DB.orders || []).filter(o => !o.converted); }
+
+function viewOrders(){
+  const act = activeOrders();
+  const done = (DB.orders || []).filter(o => o.converted);
+  const totalIn = act.reduce((a, o) => a + orderPaid(o), 0);
+  let html = '<div class="hero"><div class="hero-label">فلوس محصّلة قبل الشراء</div>'
+    + '<div class="hero-value">' + fmt(totalIn) + ' <small>ج.م</small></div>'
+    + '<div class="hero-sub"><span>طلبات شغالة: <b>' + act.length + '</b></span><span>جاهزة للشراء: <b>' + act.filter(o => orderRemaining(o) <= 0).length + '</b></span></div>'
+    + '</div>';
+  html += '<div class="notice">الفلوس دي مش داخلة في الخزنة ولا في «الباقي عند العملاء». أول ما تدوس «اشتريت» الطلب بيتحول لصفقة تقسيط، واللي اتدفع بيبقى مقدم.</div>';
+  html += '<button class="btn primary block" data-action="new-order" style="margin-bottom:12px">+ طلب جديد</button>';
+  if(!act.length){
+    html += '<div class="empty"><span class="big">🛒</span>مفيش طلبات قبل الشراء.</div>';
+  }
+  act.forEach(o => {
+    const c = getCustomer(o.customerId);
+    const paid = orderPaid(o), rem = orderRemaining(o);
+    const pct = num(o.price) > 0 ? Math.min(100, Math.round((paid / num(o.price)) * 100)) : 0;
+    html += '<div class="card">'
+      + '<div class="cust-top"><span class="cust-name">' + esc(c ? c.name : 'عميل') + '</span>'
+      + (rem <= 0 ? '<span class="badge green">جاهز للشراء</span>' : '<span class="badge soft">ناقص ' + fmt(rem) + '</span>') + '</div>'
+      + '<div class="cust-line">' + esc(o.item || 'صنف') + '</div>'
+      + '<div class="money-row">'
+      + '<div class="money-box"><div class="k">سعر الشراء</div><div class="v">' + fmt(o.price) + '</div></div>'
+      + '<div class="money-box"><div class="k">اتحصّل</div><div class="v">' + fmt(paid) + '</div></div>'
+      + '<div class="money-box hi"><div class="k">ناقص</div><div class="v">' + fmt(rem) + '</div></div>'
+      + '</div>'
+      + '<div class="progress"><i style="width:' + pct + '%"></i></div>';
+    (o.payments || []).slice().sort((a, b) => (a.date < b.date ? 1 : -1)).forEach(pp => {
+      html += '<div class="pay-row"><span>' + dLabel(pp.date) + '</span><span><b>' + fmt(pp.amount) + '</b> ج.م <button class="mini ghost" data-action="del-order-pay" data-order="' + o.id + '" data-id="' + pp.id + '">✕</button></span></div>';
+    });
+    html += '<div class="sheet-actions" style="margin-top:10px">'
+      + '<button class="btn ghost" data-action="order-pay" data-id="' + o.id + '">+ دفعة</button>'
+      + '<button class="btn primary" data-action="order-buy" data-id="' + o.id + '">اشتريت</button>'
+      + '</div>'
+      + '<button class="mini ghost" data-action="del-order" data-id="' + o.id + '" style="margin-top:8px">حذف الطلب</button>'
+      + '</div>';
+  });
+  if(done.length){
+    html += '<div class="section-title">اتحولت لصفقة</div>';
+    done.slice().reverse().forEach(o => {
+      const c = getCustomer(o.customerId);
+      html += '<div class="pay-row"><span>' + esc(c ? c.name : 'عميل') + ' — ' + esc(o.item || 'صنف') + '</span><span><b>' + fmt(orderPaid(o)) + '</b> ج.م مقدم</span></div>';
+    });
+  }
+  return html;
+}
+
+function orderSheet(){
+  const opts = DB.customers.map(c => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
+  openSheet('<h2>طلب قبل الشراء</h2>'
+    + '<form id="fOrder">'
+    + '<div class="field"><label>العميل</label><select id="oCustomer"><option value="">— عميل جديد —</option>' + opts + '</select></div>'
+    + '<div class="field"><label>اسم العميل الجديد (لو مش موجود فوق)</label><input id="oNewName" placeholder="اسم العميل"></div>'
+    + '<div class="field"><label>الصنف</label><input id="oItem" required placeholder="مثال: ثلاجة"></div>'
+    + '<div class="field"><label>سعر الشراء</label><input id="oPrice" type="number" inputmode="decimal" step="0.01" required placeholder="0"></div>'
+    + '<div class="hint">الفلوس اللي هتحصّلها من الطلب ده مش بتتحسب في الخزنة لحد ما تشتري.</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ الطلب</button></div>'
+    + '</form>');
+  document.getElementById('fOrder').addEventListener('submit', ev => {
+    ev.preventDefault();
+    let cid = document.getElementById('oCustomer').value;
+    const newName = document.getElementById('oNewName').value.trim();
+    if(!cid && newName){
+      const nc = { id: uid(), name: newName, phone: '', note: '', createdAt: todayISO() };
+      DB.customers.push(nc); cid = nc.id;
+    }
+    if(!cid){ alert('اختار عميل أو اكتب اسم عميل جديد'); return; }
+    const price = r2(num(document.getElementById('oPrice').value));
+    if(price <= 0){ alert('اكتب سعر الشراء'); return; }
+    DB.orders.push({ id: uid(), customerId: cid, item: document.getElementById('oItem').value.trim(), price: price, payments: [], createdAt: todayISO(), converted: false });
+    saveDB(); closeSheet(); render();
+  });
+}
+
+function orderPaySheet(orderId){
+  const o = (DB.orders || []).find(x => x.id === orderId);
+  if(!o) return;
+  openSheet('<h2>دفعة على الطلب</h2>'
+    + '<form id="fOPay">'
+    + '<div class="field"><label>المبلغ</label><input id="opAmt" type="number" inputmode="decimal" step="0.01" value="' + (orderRemaining(o) > 0 ? Math.round(orderRemaining(o)) : '') + '" required></div>'
+    + '<div class="field"><label>التاريخ</label><input id="opDate" type="date" value="' + todayISO() + '"></div>'
+    + '<div class="hint">اتحصّل لحد دلوقتي: ' + fmt(orderPaid(o)) + ' من ' + fmt(o.price) + ' ج.م</div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ الدفعة</button></div>'
+    + '</form>');
+  document.getElementById('fOPay').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const amt = r2(num(document.getElementById('opAmt').value));
+    if(amt <= 0) return;
+    o.payments.push({ id: uid(), amount: amt, date: document.getElementById('opDate').value || todayISO() });
+    saveDB(); closeSheet(); render();
+  });
+}
+
+function orderBuySheet(orderId){
+  const o = (DB.orders || []).find(x => x.id === orderId);
+  if(!o) return;
+  const paid = orderPaid(o);
+  const defPct = (DB.settings.profitPct === 0 || DB.settings.profitPct) ? Number(DB.settings.profitPct) : 30;
+  openSheet('<h2>اشتريت — تحويل لصفقة</h2>'
+    + '<form id="fBuy">'
+    + '<div class="hint" style="margin-bottom:8px">' + esc(o.item || 'صنف') + ' — سعر الشراء ' + fmt(o.price) + ' ج.م • اتدفع من العميل ' + fmt(paid) + ' ج.م (هيبقى مقدم)</div>'
+    + '<div class="field"><label>نسبة الربح % (على الباقي)</label>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    + '<button type="button" class="pctbtn" data-pct="15">15%</button>'
+    + '<button type="button" class="pctbtn" data-pct="20">20%</button>'
+    + '<button type="button" class="pctbtn" data-pct="30">30%</button>'
+    + '<button type="button" class="pctbtn" data-pct="35">35%</button>'
+    + '<input id="bPct" type="number" inputmode="decimal" step="0.1" value="' + defPct + '" style="flex:1;min-width:90px">'
+    + '</div></div>'
+    + '<div class="field-row">'
+    + '<div class="field"><label>عدد الأقساط</label><input id="bCount" type="number" inputmode="numeric" min="1" value="6"></div>'
+    + '<div class="field"><label>كل كام شهر</label><input id="bEvery" type="number" inputmode="numeric" min="1" value="1"></div>'
+    + '</div>'
+    + '<div class="field"><label>تاريخ أول قسط</label><input id="bFirst" type="date" value="' + addMonths(todayISO(), 1) + '"></div>'
+    + '<div class="notice" id="bCalc"></div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">تحويل لصفقة</button></div>'
+    + '</form>');
+  const el = id => document.getElementById(id);
+  const calc = () => {
+    const pct = num(el('bPct').value);
+    const n = Math.max(1, Math.round(num(el('bCount').value) || 1));
+    const every = Math.max(1, Math.round(num(el('bEvery').value) || 1));
+    const months = n * every;
+    const rem = Math.max(0, r2(num(o.price) - paid));
+    const profit = r2(rem * pct / 100);
+    const base = r2(rem + profit);
+    const amt = r2(base / n);
+    el('bCalc').innerHTML = 'الباقي ' + fmt(rem) + ' + ربح ' + pct + '% (' + fmt(profit) + ') = <b>' + fmt(base) + '</b> ج.م على ' + n + ' قسط<br>القسط: <b>' + fmt(amt) + '</b> ج.م • تعادل ' + r2(pct * 12 / months) + '% سنوي';
+    return { pct: pct, n: n, every: every, months: months, rem: rem, base: base, amt: amt };
+  };
+  ['bPct', 'bCount', 'bEvery'].forEach(id => el(id).addEventListener('input', calc));
+  const btns = Array.prototype.slice.call(document.querySelectorAll('.pctbtn'));
+  const paint = () => { const cur = String(num(el('bPct').value)); btns.forEach(b => { const on = String(b.dataset.pct) === cur; b.style.background = on ? '#0f766e' : '#fff'; b.style.color = on ? '#fff' : '#12211f'; b.style.borderColor = on ? '#0f766e' : '#e3e8e7'; b.style.fontWeight = '800'; }); };
+  btns.forEach(b => {
+    b.style.cssText += ';flex:0 0 auto;padding:10px 14px;border-radius:14px;border:1px solid #e3e8e7;font-size:16px;cursor:pointer';
+    b.addEventListener('click', function(){ el('bPct').value = b.dataset.pct; paint(); calc(); });
+  });
+  el('bPct').addEventListener('input', paint);
+  paint(); calc();
+  el('fBuy').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const c = calc();
+    const firstDue = el('bFirst').value || addMonths(todayISO(), 1);
+    const insts = [];
+    let acc = 0;
+    for(let i = 0; i < c.n; i++){
+      const amt = i === c.n - 1 ? r2(c.base - acc) : c.amt;
+      acc = r2(acc + amt);
+      insts.push({ id: uid(), due: addMonths(firstDue, i * c.every), amount: amt });
+    }
+    DB.deals.push({
+      id: uid(), customerId: o.customerId, item: o.item, buy: r2(num(o.price)), down: r2(paid),
+      profitPct: c.pct, months: c.months, rate: c.pct, annualEq: r2(c.pct * 12 / c.months),
+      base: c.base, total: r2(paid + c.base), installments: insts, createdAt: todayISO(),
+      paidFromCustomer: true
+    });
+    o.converted = true; o.convertedAt = todayISO();
+    saveDB(); closeSheet(); state.view = 'orders'; render();
+  });
 }
 
 function viewMonth(){
@@ -751,7 +919,7 @@ function settingsSheet(){
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.customers)) throw new Error('الملف مش نسخة صحيحة');
         if(!confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. تكمل؟')) return;
-        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
+        DB = { customers: d.customers || [], deals: d.deals || [], payments: d.payments || [], advances: d.advances || [], orders: d.orders || [], settings: Object.assign({ reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 }, d.settings || {}) };
         saveDB(); closeSheet(); state.view = 'home'; render();
         alert('تم استرجاع النسخة.');
       }catch(e){ alert('مش عارف أقرا الملف: ' + e.message); }
@@ -766,7 +934,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 1.5</div>'
+    + '<div class="cust-line">الإصدار 1.6</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -836,6 +1004,20 @@ document.addEventListener('click', ev => {
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
   else if(a === 'about'){ aboutSheet(); }
+  else if(a === 'new-order'){ orderSheet(); }
+  else if(a === 'order-pay'){ orderPaySheet(el.dataset.id); }
+  else if(a === 'order-buy'){ orderBuySheet(el.dataset.id); }
+  else if(a === 'del-order-pay'){
+    const o = (DB.orders || []).find(x => x.id === el.dataset.order);
+    if(!o) return;
+    o.payments = (o.payments || []).filter(x => x.id !== el.dataset.id);
+    saveDB(); render();
+  }
+  else if(a === 'del-order'){
+    if(!confirm('حذف الطلب ده؟')) return;
+    DB.orders = (DB.orders || []).filter(x => x.id !== el.dataset.id);
+    saveDB(); render();
+  }
   else if(a === 'new-adv'){ advanceSheet(); }
   else if(a === 'return-adv'){
     const adv = (DB.advances || []).find(x => x.id === el.dataset.id);
@@ -926,7 +1108,7 @@ if(!state.month) state.month = monthKey(new Date());
   const tabs = document.getElementById('tabs');
   if(!tabs) return;
   tabs.innerHTML = '';
-  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['late', '⏰', 'المتأخرين']];
+  const defs = [['home', '🏠', 'الرئيسية'], ['customers', '👥', 'العملاء'], ['cash', '💰', 'الخزنة'], ['orders', '🛒', 'طلبات'], ['late', '⏰', 'المتأخرين']];
   defs.forEach(function(d){
     const b = document.createElement('button');
     b.className = 'tab' + (d[0] === 'home' ? ' active' : '');
