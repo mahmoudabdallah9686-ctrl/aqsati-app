@@ -2,6 +2,9 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
+const APP_VERSION = '3.9';
+const APP_VERSION_CODE = 30;
+const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
 function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
@@ -1471,6 +1474,9 @@ function settingsSheet(){
     + '<button class="btn ghost block" data-action="export" style="margin-bottom:8px">تنزيل نسخة احتياطية</button>'
     + '<label class="btn ghost block" style="text-align:center;margin-bottom:8px">استرجاع نسخة احتياطية<input id="importFile" type="file" accept="application/json,.json" style="display:none"></label>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="save-settings">حفظ</button><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>'
+    + '<div class="section-title">التحديث</div>'
+    + '<div class="hint" style="margin-bottom:8px">إنت على النسخة <b>' + APP_VERSION + '</b>. دوس «دور على تحديث» ولو فيه جديد هينزّله ويثبته فوق القديم من غير ما بياناتك تتمسح.</div>'
+    + '<button class="btn ghost block" data-action="check-update" style="margin-bottom:8px">دور على تحديث</button>'
     + '<div class="section-title">قفل التطبيق</div>'
     + (lockOn()
       ? '<div class="hint" style="margin-bottom:8px">القفل شغال — التطبيق بيطلب الكود كل ما تفتحه أو ترجع له.</div>'
@@ -1510,7 +1516,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.8</div>'
+    + '<div class="cust-line">الإصدار ' + APP_VERSION + '</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
@@ -1868,6 +1874,8 @@ document.addEventListener('click', ev => {
       alert(p === 'granted' ? 'تم تفعيل الإشعارات.' : 'الإشعارات متقفلة. تقدر تفتحها من إعدادات الموبايل.');
     });
   }
+  else if(a === 'check-update'){ checkUpdate(); }
+  else if(a === 'do-install'){ doInstall(el.dataset.url || ''); }
   else if(a === 'lock-on'){ closeSheet(); startSetPin(''); }
   else if(a === 'change-pin'){ closeSheet(); startSetPin('اختار الكود الجديد'); }
   else if(a === 'lock-off'){
@@ -2101,3 +2109,49 @@ window.addEventListener('pageshow', function(){
   if(lockHiddenAt && (Date.now() - lockHiddenAt) > 3000 && lockOn()) lockApp();
 });
 if(lockOn()) lockApp();
+
+/* ====== التحديث من جوه التطبيق ====== */
+function checkUpdate(){
+  openSheet('<h2>التحديث</h2>'
+    + '<div class="hint">النسخة اللي عندك: <b>' + APP_VERSION + '</b>.<br>بندور على آخر نسخة...</div>');
+  fetch(UPDATE_BASE + 'version.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(v){
+      const latestCode = num(v.versionCode);
+      const latestName = v.versionName || String(latestCode);
+      if(!latestCode) throw new Error('ملف النسخة مش واضح');
+      if(latestCode > APP_VERSION_CODE){
+        const apkUrl = UPDATE_BASE + (v.apk || ('aqsati-' + latestName + '.apk'));
+        openSheet('<h2>في نسخة جديدة</h2>'
+          + '<div class="card"><div class="cust-top"><span class="cust-name">النسخة ' + esc(latestName) + '</span><span class="badge soft">عندك ' + APP_VERSION + '</span></div>'
+          + (v.notes ? '<div class="cust-line" style="margin-top:8px">' + esc(v.notes) + '</div>' : '')
+          + '</div>'
+          + '<div class="hint">التحديث بينزل ويثبت فوق القديم — بياناتك وعملاؤك بيفضلوا زي ما هما. لو الموبايل سألك «تثبيت» دوس موافق.</div>'
+          + '<button class="btn primary block" data-action="do-install" data-url="' + esc(apkUrl) + '" style="margin-bottom:8px">نزّل وثبّت</button>'
+          + '<div class="sheet-actions"><button class="btn ghost" data-action="close-sheet">بعدين</button></div>');
+      }else{
+        openSheet('<h2>التحديث</h2>'
+          + '<div class="card"><div class="cust-top"><span class="cust-name">إنت على آخر نسخة</span><span class="badge green">' + APP_VERSION + '</span></div></div>'
+          + '<div class="hint">مفيش جديد دلوقتي. أول ما تنزل نسخة أحدث هتلاقيها هنا.</div>'
+          + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
+      }
+    })
+    .catch(function(e){
+      openSheet('<h2>التحديث</h2>'
+        + '<div class="hint">مش قادر أشوف آخر نسخة دلوقتي (' + esc(e.message || '') + ').<br>اتأكد إن النت شغال وجرب تاني.</div>'
+        + '<button class="btn primary block" data-action="check-update" style="margin-bottom:8px">جرب تاني</button>'
+        + '<div class="sheet-actions"><button class="btn ghost" data-action="close-sheet">إغلاق</button></div>');
+    });
+}
+function doInstall(url){
+  if(!url){ alert('رابط التحديث مش موجود'); return; }
+  if(window.Native && window.Native.installUpdate){
+    try{
+      window.Native.installUpdate(url);
+      closeSheet();
+      return;
+    }catch(e){}
+  }
+  window.open(url, '_blank');
+  alert('الملف بينزل في التنزيلات. افتحه ودوس «تثبيت» — بياناتك هتفضل زي ما هي.');
+}
