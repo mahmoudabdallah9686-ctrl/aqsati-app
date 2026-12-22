@@ -3,6 +3,8 @@
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
+function ordLabel(i){ return 'القسط ' + (ORD[i-1] || ('رقم ' + i)); }
 const DAYS = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 
 function defaultDB(){ return { customers: [], deals: [], payments: [], advances: [], settings: { reminderDays: 2, lastNotify: '', profitPct: 30, capital: 0, cashAdjust: 0 } }; }
@@ -335,14 +337,15 @@ function dealCard(d){
     + '</div>'
     + '<div class="progress"><i style="width:' + pct + '%"></i></div>'
     + '<div class="deal-meta" style="margin-top:6px">سعر الشراء ' + fmt(d.buy) + ' • مقدم ' + fmt(d.down)
-    + (num(d.buy) > 0 ? ' • الباقي ' + fmt(r2(num(d.buy) - num(d.down))) + ' + ربح ' + (num(d.profitPct) || 0) + '%' : '')
+    + (num(d.buy) > 0 ? ' • الباقي ' + fmt(r2(num(d.buy) - num(d.down))) : '')
+    + (num(d.buy) > 0 ? ' • ربح ' + (num(d.rate) || 0) + '% على ' + (num(d.months) || rows.length) + ' شهر (' + (num(d.profitPct) || 0) + '% سنوي)' : '')
     + ' • ' + rows.length + ' قسط</div>';
 
-  rows.forEach(r => {
+  rows.forEach((r, ri) => {
     const label = r.status === 'paid' ? 'مدفوع' : r.status === 'late' ? ('متأخر ' + Math.abs(daysBetween(todayISO(), r.due)) + ' يوم') : r.status === 'partial' ? 'مدفوع جزء' : '';
     const cls = r.status === 'paid' ? 'paid' : r.status === 'late' ? 'late' : '';
     html += '<div class="inst ' + cls + '">'
-      + '<div class="inst-date">' + dLabel(r.due) + '</div>'
+      + '<div class="inst-date" style="flex:0 0 100px;line-height:1.35">' + ordLabel(ri + 1) + '<br><span style="font-size:12px">' + dLabel(r.due) + '</span></div>'
       + '<div class="inst-amt">' + fmt(r.amount) + ' ج.م' + (label ? ' <span class="tiny">(' + label + ')</span>' : '') + '</div>'
       + '<div class="inst-actions">'
       + (r.status !== 'paid' ? '<button class="mini go" data-action="pay-inst" data-deal="' + d.id + '" data-inst="' + r.id + '">دفع</button>' : '')
@@ -519,24 +522,28 @@ function dealSheet(cid){
     const down = num(el('dDown').value);
     const pct = num(el('dPct').value);
     const n = Math.max(1, Math.round(num(el('dCount').value) || 1));
+    const every = Math.max(1, Math.round(num(el('dEvery').value) || 1));
+    const months = n * every;
+    const rate = r2(pct * months / 12);
     const rem = Math.max(0, r2(buy - down));
-    const profit = r2(rem * pct / 100);
+    const profit = r2(rem * rate / 100);
     const base = r2(rem + profit);
     const touched = el('dAmount').dataset.touched === '1';
     if(!touched) el('dAmount').value = base > 0 ? String(r2(base / n)) : '';
     const amt = num(el('dAmount').value);
     const total = touched ? r2(down + amt * n) : r2(down + base);
-    return { buy: buy, down: down, pct: pct, n: n, rem: rem, profit: profit, base: base, amt: amt, total: total, touched: touched };
+    return { buy: buy, down: down, pct: pct, n: n, every: every, months: months, rate: rate, rem: rem, profit: profit, base: base, amt: amt, total: total, touched: touched };
   };
   const showCalc = () => {
     const c = compute();
     el('dCalc').innerHTML = c.buy > 0
       ? ('سعر الشراء <b>' + fmt(c.buy) + '</b> − مقدم <b>' + fmt(c.down) + '</b> = <b>' + fmt(c.rem) + '</b> ج.م<br>'
-        + '+ ربح ' + c.pct + '% = <b>' + fmt(c.profit) + '</b> ج.م ← بيتقسم على ' + c.n + ' شهر<br>'
+        + 'المدة ' + c.months + ' شهر • النسبة المطبقة <b>' + c.rate + '%</b> (من ' + c.pct + '% في السنة)<br>'
+        + '+ ربح <b>' + fmt(c.profit) + '</b> ج.م = <b>' + fmt(c.base) + '</b> ج.م على ' + c.n + ' قسط<br>'
         + 'الإجمالي اللي هيتحصل: <b>' + fmt(c.total) + '</b> ج.م • القسط: <b>' + fmt(c.amt) + '</b> ج.م')
       : 'اكتب سعر الشراء والمقدم عشان الحساب يظهر.';
   };
-  ['dBuy', 'dDown', 'dPct', 'dCount'].forEach(id => el(id).addEventListener('input', showCalc));
+  ['dBuy', 'dDown', 'dPct', 'dCount', 'dEvery'].forEach(id => el(id).addEventListener('input', showCalc));
   const pctBtns = Array.prototype.slice.call(document.querySelectorAll('.pctbtn'));
   const paintPct = () => {
     const cur = String(num(el('dPct').value));
@@ -564,7 +571,7 @@ function dealSheet(cid){
     ev.preventDefault();
     const c = compute();
     if(c.buy <= 0){ alert('اكتب سعر الشراء الأول'); return; }
-    const every = Math.max(1, Math.round(num(el('dEvery').value) || 1));
+    const every = c.every;
     const firstDue = el('dFirst').value || first;
     const target = c.touched ? r2(c.amt * c.n) : c.base;
     const insts = [];
@@ -576,7 +583,7 @@ function dealSheet(cid){
     }
     const deal = {
       id: uid(), customerId: cid, item: el('dItem').value.trim(),
-      buy: r2(c.buy), down: r2(c.down), profitPct: c.pct,
+      buy: r2(c.buy), down: r2(c.down), profitPct: c.pct, months: c.months, rate: c.rate,
       base: target, total: r2(c.down + target), installments: insts, createdAt: todayISO()
     };
     DB.deals.push(deal);
