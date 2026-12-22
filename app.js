@@ -418,21 +418,28 @@ function stockCost(x){ return r2(num(x.buy) + num(x.extra)); }
 function stockValue(){ return Math.round((DB.stock || []).reduce((a, x) => a + stockCost(x) * num(x.qty), 0)); }
 function cashSalesTotal(){ return r2((DB.cashSales || []).reduce((a, x) => a + num(x.price), 0)); }
 function cashSalesProfit(){ return r2((DB.cashSales || []).reduce((a, x) => a + num(x.profit), 0)); }
+function openAdvancesTotal(){
+  return r2((DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0));
+}
 function workingMoney(){
   const m = moneyTotals();
   const st = stockValue();
-  return { cash: m.cash, stock: st, total: m.cash + st };
+  const adv = openAdvancesTotal();
+  return { cash: m.cash, stock: st, advances: adv, total: r2(m.cash + st + adv) };
 }
 function workingCard(){
   const w = workingMoney();
   return '<div class="card">'
-    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك الشغالة</span><span class="badge soft">الخزنة + الدكان</span></div>'
+    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك الشغالة</span><span class="badge soft">الخزنة + الدكان + السلف</span></div>'
     + '<div class="money-row">'
     + '<div class="money-box"><div class="k">الخزنة (كاش)</div><div class="v">' + fmt(w.cash) + '</div></div>'
     + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
+    + '</div>'
+    + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">السلف (بره وترجع)</div><div class="v">' + fmt(w.advances) + '</div></div>'
     + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
     + '</div>'
-    + '<div class="tiny" style="margin-top:8px">البضاعة اللي في الدكان هي نفس فلوس شغلك بس على هيئة بضاعة، مش حساب تاني. الكاش اللي في الخزنة + قيمة اللي في الدكان = فلوسك الشغالة.</div>'
+    + '<div class="tiny" style="margin-top:8px">الكاش اللي في الخزنة + قيمة البضاعة في الدكان + السلف اللي لسه بره = فلوسك الشغالة. السلفة بتتحسب هنا طول ما هي مفتوحة، ولما ترجع للخزنة بتنزل من هنا وتزيد في الخزنة.</div>'
     + '</div>';
 }
 function stockCount(){ return (DB.stock || []).reduce((a, x) => a + num(x.qty), 0); }
@@ -443,13 +450,7 @@ function viewStock(){
     + '<div class="hero-value">' + fmt(stockValue()) + ' <small>ج.م</small></div>'
     + '<div class="hero-sub"><span>عدد القطع: <b>' + stockCount() + '</b></span><span>أصناف: <b>' + items.length + '</b></span></div>'
     + '</div>';
-  const w = workingMoney();
-  html += '<div class="card"><div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك الشغالة</span></div>'
-    + '<div class="money-row">'
-    + '<div class="money-box"><div class="k">الخزنة (كاش)</div><div class="v">' + fmt(w.cash) + '</div></div>'
-    + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
-    + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
-    + '</div></div>';
+  html += workingCard();
   html += '<div class="notice">الدكان <b>للمعلومة بس</b>: تعرف المنتج بيتجاب بكام ويتباع بكام، وتبلّغ السعر لأي حد يسألك. مش داخل في حساب الأرباح ولا في نصيب أصحاب المال ولا في الخزنة.<br>دوس «بيع» واختار كاش ولا تقسيط واكتب السعر اللي اتفقت عليه — الكمية تنقص لوحدها. التقسيط بيفتح صفقة على العميل (دي بتحسب عادي)، والكاش بيتسجل هنا للمعلومة.</div>';
   html += '<button class="btn primary block" data-action="new-stock" style="margin-bottom:12px">+ صنف جديد</button>';
   if(!items.length){
@@ -1474,7 +1475,7 @@ function aboutSheet(){
     + '<div class="cust-name" style="font-size:18px">أقساطي</div>'
     + '<div class="cust-line">تطبيق لتنظيم أقساط العملاء</div>'
     + '<div class="cust-line" style="margin-top:8px">إعداد: <b>محمود عبدالله</b></div>'
-    + '<div class="cust-line">الإصدار 3.5</div>'
+    + '<div class="cust-line">الإصدار 3.6</div>'
     + '</div>'
     + '<div class="hint">كل بياناتك محفوظة على موبايلك بس، مفيش حاجة بتترفع على أي سيرفر. خد نسخة احتياطية كل فترة من الإعدادات.</div>'
     + '<div class="sheet-actions"><button class="btn primary" data-action="close-sheet">تمام</button></div>');
