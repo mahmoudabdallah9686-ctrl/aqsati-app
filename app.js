@@ -820,7 +820,7 @@ function viewCash(){
     + '<div class="money-box"><div class="k">إجمالي المحصّل</div><div class="v">' + fmt(m.collected) + '</div></div>'
     + '</div>'
     + '<div class="money-row">'
-    + '<div class="money-box"><div class="k">رأس المال الابتدائي</div><div class="v">' + fmt(m.capital) + '</div></div>'
+    + '<div class="money-box"><div class="k">الرصيد اللي ظبطته</div><div class="v">' + (m.hasBase ? fmt(m.base) : '—') + '</div></div>'
     + '<div class="money-box red"><div class="k">فلوس الأجهزة (شراء)</div><div class="v">' + fmt(m.purchases) + '</div></div>'
     + '</div>'
 
