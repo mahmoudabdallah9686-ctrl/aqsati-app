@@ -2,8 +2,8 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.14';
-const APP_VERSION_CODE = 35;
+const APP_VERSION = '3.15';
+const APP_VERSION_CODE = 36;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
@@ -1202,6 +1202,52 @@ function viewLate(){
 }
 
 /* ====== الشيتات ====== */
+/* ====== اختيار رقم من جهات الاتصال ====== */
+function contactMode(){
+  if(window.Native && window.Native.pickContact) return 'native';
+  if(navigator.contacts && typeof navigator.contacts.select === 'function') return 'web';
+  return '';
+}
+function contactBtnHtml(nameId, phoneId){
+  if(!contactMode()) return '';
+  return '<button type="button" class="pickbtn" data-action="pick-contact" data-name="' + nameId + '" data-phone="' + phoneId + '" aria-label="اختار من جهات الاتصال" title="اختار من جهات الاتصال">'
+    + '<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M12 12.2a4.1 4.1 0 1 0 0-8.2 4.1 4.1 0 0 0 0 8.2zm0 1.9c-3.9 0-7 2.2-7 4.9V21h14v-2c0-2.7-3.1-4.9-7-4.9z" fill="currentColor"/><circle cx="19" cy="6" r="3.1" fill="#fff"/><path d="M19 4.4v3.2M17.4 6h3.2" stroke="#0b5c56" stroke-width="1.3" stroke-linecap="round"/></svg>'
+    + '</button>';
+}
+window.onContactPicked = function(res){
+  const pending = window.__pickTarget;
+  window.__pickTarget = null;
+  if(!pending) return;
+  if(!res || res.error){
+    if(res && res.error === 'denied') alert('التطبيق محتاج إذن جهات الاتصال عشان يجيب الرقم. تقدر تكتبه بإيدك عادي.');
+    return;
+  }
+  const nameEl = document.getElementById(pending.name);
+  const phoneEl = document.getElementById(pending.phone);
+  if(nameEl && res.name && !nameEl.value.trim()) nameEl.value = res.name;
+  if(phoneEl && res.phone){
+    phoneEl.value = String(res.phone).replace(/[^\d+]/g, '');
+    phoneEl.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+};
+function pickContact(nameId, phoneId){
+  const mode = contactMode();
+  if(!mode) return;
+  window.__pickTarget = { name: nameId, phone: phoneId };
+  if(mode === 'native'){
+    try{ window.Native.pickContact(); }catch(e){ window.__pickTarget = null; }
+    return;
+  }
+  navigator.contacts.select(['name', 'tel'], { multiple: false }).then(function(list){
+    const c = list && list[0];
+    if(!c){ window.__pickTarget = null; return; }
+    window.onContactPicked({ name: (c.name && c.name[0]) || '', phone: (c.tel && c.tel[0]) || '' });
+  }).catch(function(err){
+    const nm = String((err && err.name) || '');
+    window.onContactPicked({ error: /denied|notallowed|notsupported/i.test(nm) ? 'denied' : 'failed' });
+  });
+}
+
 function entrySheet(){
   const t = todayISO();
   const defPct = (DB.settings.profitPct === 0 || DB.settings.profitPct) ? Number(DB.settings.profitPct) : 30;
@@ -1210,7 +1256,7 @@ function entrySheet(){
     + '<form id="fEntry">'
     + '<div class="section-title" style="margin-top:0">بيانات العميل</div>'
     + '<div class="field"><label>الاسم *</label><input id="eName" required placeholder="اسم العميل"></div>'
-    + '<div class="field"><label>رقم الهاتف</label><input id="ePhone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx"></div>'
+    + '<div class="field"><label>رقم الهاتف</label><div class="inputrow"><input id="ePhone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx">' + contactBtnHtml('eName', 'ePhone') + '</div></div>'
     + '<div class="section-title">بيانات الصفقة</div>'
     + '<div class="field"><label>الصنف أو نوع المنتج</label><input id="eItem" placeholder="مثال: بوتاجاز / موبايل / ثلاجة"></div>'
     + '<div class="field-row">'
@@ -1310,7 +1356,7 @@ function customerSheet(id){
   openSheet('<h2>' + (c ? 'تعديل بيانات العميل' : 'عميل جديد') + '</h2>'
     + '<form id="fCust">'
     + '<div class="field"><label>الاسم *</label><input id="cName" required value="' + esc(c ? c.name : '') + '" placeholder="اسم العميل"></div>'
-    + '<div class="field"><label>الموبايل</label><input id="cPhone" type="tel" inputmode="tel" value="' + esc(c ? c.phone : '') + '" placeholder="01xxxxxxxxx"></div>'
+    + '<div class="field"><label>الموبايل</label><div class="inputrow"><input id="cPhone" type="tel" inputmode="tel" value="' + esc(c ? c.phone : '') + '" placeholder="01xxxxxxxxx">' + contactBtnHtml('cName', 'cPhone') + '</div></div>'
     + '<div class="field"><label>ملاحظات</label><textarea id="cNote" rows="4" placeholder="أي ملاحظات عن العميل">' + esc(c ? c.note : '') + '</textarea></div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
     + (c ? '<button type="button" class="btn danger block" data-action="delete-customer" data-id="' + c.id + '" style="margin-top:10px">حذف العميل</button>' : '')
@@ -2095,6 +2141,7 @@ document.addEventListener('click', ev => {
   }
   else if(a === 'new-deal'){ dealSheet(el.dataset.cid); }
   else if(a === 'pay-inst'){ paySheet(el.dataset.deal, el.dataset.inst); }
+  else if(a === 'pick-contact'){ pickContact(el.dataset.name, el.dataset.phone); }
   else if(a === 'toggle-inst'){
     const dt = getDeal(el.dataset.deal);
     if(!dt) return;
