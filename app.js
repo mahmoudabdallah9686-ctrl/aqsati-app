@@ -2,8 +2,8 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.17';
-const APP_VERSION_CODE = 38;
+const APP_VERSION = '3.18';
+const APP_VERSION_CODE = 39;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
@@ -181,18 +181,47 @@ function totals(){
   });
   return { owed: Math.round(owed), late: Math.round(late), lateCount: lateCount, customers: DB.customers.length };
 }
+function cashStartDate(){ return DB.settings.cashBaseDate || ''; }
+function dealStartDate(d){
+  const insts = (d.installments || []).slice().sort((a, b) => ((a.due || '') < (b.due || '') ? -1 : 1));
+  if(insts.length) return insts[0].due || d.createdAt || '';
+  return d.createdAt || '';
+}
 function moneyTotals(){
+  const since = cashStartDate();
+  const legacy = !since;
   let owed = 0, collected = 0, purchases = 0;
+  let downSince = 0, purchasesSince = 0;
   DB.deals.forEach(d => {
     owed += dealRemaining(d);
-    collected += num(d.down) + paidOf(d.id);
-    if(!d.paidFromCustomer) purchases += num(d.buy);
+    const paid = paidOf(d.id);
+    collected += num(d.down) + paid;
+    const isNew = legacy ? true : (dealStartDate(d) >= since);
+    if(!d.paidFromCustomer){
+      purchases += num(d.buy);
+      if(isNew) purchasesSince += num(d.buy);
+    }
+    if(isNew) downSince += num(d.down);
   });
+  let paidSince = 0;
+  if(!legacy){
+    (DB.payments || []).forEach(p => { if(String(p.date || '') >= since) paidSince += num(p.amount); });
+  }
   const capital = num(DB.settings.capital);
   const adj = num(DB.settings.cashAdjust);
-  const openAdv = (DB.advances || []).filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
-  const payouts = (DB.settlements || []).reduce((a, x) => a + num(x.amount), 0);
-  const withdrawn = (DB.withdrawals || []).reduce((a, x) => a + num(x.amount), 0);
+  const base = num(DB.settings.cashBase);
+  const advAll = (DB.advances || []);
+  const openAdv = advAll.filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
+  const openAdvSince = legacy ? openAdv : advAll.filter(x => !x.returned && String(x.date || '') >= since).reduce((a, x) => a + num(x.amount), 0);
+  const payoutsAll = (DB.settlements || []);
+  const payouts = payoutsAll.reduce((a, x) => a + num(x.amount), 0);
+  const payoutsSince = legacy ? payouts : payoutsAll.filter(x => String(x.date || '') >= since).reduce((a, x) => a + num(x.amount), 0);
+  const wdAll = (DB.withdrawals || []);
+  const withdrawn = wdAll.reduce((a, x) => a + num(x.amount), 0);
+  const withdrawnSince = legacy ? withdrawn : wdAll.filter(x => String(x.date || '') >= since).reduce((a, x) => a + num(x.amount), 0);
+  const cash = legacy
+    ? (capital + collected - purchases + adj - openAdv - payouts - withdrawn)
+    : (base + downSince + paidSince - purchasesSince + adj - openAdvSince - payoutsSince - withdrawnSince);
 
   return {
     advances: Math.round(openAdv),
@@ -203,7 +232,10 @@ function moneyTotals(){
     purchases: Math.round(purchases),
     capital: Math.round(capital),
     adj: Math.round(adj),
-    cash: Math.round(capital + collected - purchases + adj - openAdv - payouts - withdrawn)
+    base: Math.round(base),
+    since: since,
+    legacy: legacy,
+    cash: Math.round(cash)
   };
 }
 
@@ -288,6 +320,9 @@ function viewHome(){
     + '</div>';
   html += workingCard();
   html += cashShortfallHtml();
+  if(!cashStartDate() && (DB.payments || []).length){
+    html += '<div class="notice"><b>ظبط الخزنة على الحقيقة.</b> إنت مسجل أقساط، فلازم تكتب الكاش اللي معاك فعلاً مرة واحدة، وبعدها كل قسط تقبضه بيتزود لوحده.<br><button class="btn ghost block" data-action="set-cash" style="margin-top:8px">ظبط الخزنة</button></div>';
+  }
 
   if(soon.length){
     const names = soon.slice(0, 3).map(x => esc(x.customer.name) + ' (' + fmt(x.row.unpaid) + ')').join('، ');
@@ -503,7 +538,8 @@ function workingMoney(){
   const m = moneyTotals();
   const st = stockValue();
   const adv = openAdvancesTotal();
-  return { cash: m.cash, stock: st, advances: adv, total: r2(m.cash + st + adv) };
+  const owed = m.owed;
+  return { cash: m.cash, stock: st, advances: adv, owed: owed, total: r2(m.cash + st + adv + owed) };
 }
 function cashShortfallHtml(){
   const m = moneyTotals();
@@ -513,23 +549,26 @@ function cashShortfallHtml(){
   return '<div class="notice" style="border-right:4px solid #c0392b">'
     + '<b>الخزنة بالسالب (' + fmt(m.cash) + ' ج.م) — وده مش خطأ.</b><br>'
     + 'سببها إن السلف اللي بره (' + fmt(adv) + ' ج.م) أكتر من الكاش اللي في إيدك. الفلوس مش ضايعة، هي مع الناس وهترجع. '
-    + 'فلوسك كلها = الخزنة + الدكان + السلف = <b>' + fmt(w.total) + '</b> ج.م. '
+    + 'فلوسك كلها = الخزنة + عند الناس + الدكان + السلف = <b>' + fmt(w.total) + '</b> ج.م. '
     + 'ولو سلفة منهم مش هترجع خلاص، امسحها من تاب «سلف» عشان الأرقام تفضل صح.'
     + '</div>';
 }
 function workingCard(){
   const w = workingMoney();
   return '<div class="card">'
-    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك الشغالة</span><span class="badge soft">الخزنة + الدكان + السلف</span></div>'
+    + '<div class="cust-top"><span class="cust-name" style="font-size:16px">فلوسك كلها</span><span class="badge soft">الخزنة + عند الناس + الدكان + السلف</span></div>'
     + '<div class="money-row">'
     + '<div class="money-box"><div class="k">الخزنة (كاش)</div><div class="v">' + fmt(w.cash) + '</div></div>'
-    + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
+    + '<div class="money-box"><div class="k">عند الناس (أقساط لسه)</div><div class="v">' + fmt(w.owed) + '</div></div>'
     + '</div>'
     + '<div class="money-row">'
+    + '<div class="money-box"><div class="k">بضاعة الدكان</div><div class="v">' + fmt(w.stock) + '</div></div>'
     + '<div class="money-box"><div class="k">السلف (بره وترجع)</div><div class="v">' + fmt(w.advances) + '</div></div>'
-    + '<div class="money-box hi"><div class="k">الإجمالي</div><div class="v">' + fmt(w.total) + '</div></div>'
     + '</div>'
-    + '<div class="tiny" style="margin-top:8px">الكاش اللي في الخزنة + قيمة البضاعة في الدكان + السلف اللي لسه بره = فلوسك الشغالة. السلفة بتتحسب هنا طول ما هي مفتوحة، ولما ترجع للخزنة بتنزل من هنا وتزيد في الخزنة.</div>'
+    + '<div class="money-row">'
+    + '<div class="money-box hi" style="flex:1"><div class="k">الإجمالي</div><div class="v" style="font-size:19px">' + fmt(w.total) + '</div></div>'
+    + '</div>'
+    + '<div class="tiny" style="margin-top:8px">الإجمالي = الخزنة + عند الناس + بضاعة الدكان + السلف. لما تقبض قسط، الفلوس بتنتقل من «عند الناس» للخزنة، والإجمالي بيفضل زي ما هو. ولما تسلف حد، بتنتقل من الخزنة للسلف، برضه من غير ما الإجمالي يتغير.</div>'
     + '</div>';
 }
 function stockCount(){ return (DB.stock || []).reduce((a, x) => a + num(x.qty), 0); }
@@ -1593,16 +1632,19 @@ function advanceSheet(){
 
 function cashSheet(){
   const m = moneyTotals();
-  openSheet('<h2>تعديل الخزنة</h2>'
+  const baseVal = DB.settings.cashBaseDate ? num(DB.settings.cashBase) : m.cash;
+  openSheet('<h2>الخزنة الحقيقية</h2>'
     + '<form id="fCash">'
-    + '<div class="field"><label>الرقم اللي معاك دلوقتي (كاش)</label><input id="cashVal" type="number" inputmode="decimal" step="0.01" value="' + m.cash + '"></div>'
-    + '<div class="hint">لو حصلت حركة بره التطبيق (زودت أو صرفت)، اكتب الرقم الحقيقي اللي معاك والتطبيق هيظبط الحساب عليه، وبعدها الأقساط الجديدة بتتضاف لوحدها.</div>'
+    + '<div class="field"><label>الفلوس اللي معايا فعلاً دلوقتي</label><input id="cashVal" type="number" inputmode="decimal" step="0.01" value="' + baseVal + '"></div>'
+    + '<div class="field"><label>من تاريخ</label><input id="cashDate" type="date" value="' + (DB.settings.cashBaseDate || todayISO()) + '"></div>'
+    + '<div class="hint">اكتب الكاش اللي في إيدك بجد. أي حاجة قبل التاريخ ده بتتحسب <b>تاريخ قديم</b>: الأقساط اللي علمتها «وصل» في الشهور اللي فاتت بتفضل في سجل العميل وفي «عند الناس» لكن مش بتزيد الخزنة، لأن الفلوس دي اتصرفت خلاص. من التاريخ ده ورايح، أي قسط تقبضه بيتزود في الخزنة لوحده.<br>تقدر تظبطها تاني في أي وقت بنفس الطريقة.</div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
     + '</form>');
   document.getElementById('fCash').addEventListener('submit', ev => {
     ev.preventDefault();
-    const entered = r2(num(document.getElementById('cashVal').value));
-    DB.settings.cashAdjust = r2(entered - (num(DB.settings.capital) + m.collected - m.purchases));
+    DB.settings.cashBase = r2(num(document.getElementById('cashVal').value));
+    DB.settings.cashBaseDate = document.getElementById('cashDate').value || todayISO();
+    DB.settings.cashAdjust = 0;
     saveDB(); closeSheet(); render();
   });
 }
@@ -1653,10 +1695,19 @@ function paySheet(dealId, instId){
       ? (' — القسط ' + fmt2(row.amount) + ' ج.م • وصل منه <b>' + fmt2(row.paidPart) + '</b> • الباقي <b>' + fmt2(row.unpaid) + '</b> ج.م')
       : (' — الباقي عليه: <b>' + fmt(dealRemaining(deal)) + '</b> ج.م'))
     + '</div>';
+  const sinceD = cashStartDate();
+  const histInst = !!(instId && row && sinceD && row.due && row.due < sinceD);
+  const oldInstNoBase = !!(instId && row && !sinceD && row.due && row.due < todayISO());
+  if(histInst){
+    html += '<div class="notice" style="margin-bottom:8px">القسط ده من الشهور اللي فاتت، فهيتسجل في سجل العميل بس <b>مش هيزود الخزنة</b>.</div>';
+  }else if(oldInstNoBase){
+    html += '<div class="notice" style="margin-bottom:8px">ميعاد القسط ده فات. لو بتسجل أقساط قديمة اتعلمت خلاص، <b>ظبط الخزنة الأول</b> على الفلوس اللي معاك فعلاً عشان الفلوس القديمة متتحسبش مرتين.<br><button type="button" class="btn ghost block" data-action="set-cash" style="margin-top:8px">ظبط الخزنة على الحقيقة</button></div>';
+  }
+  const payDefaultDate = histInst ? row.due : todayISO();
   html += '<form id="fPay">'
     + '<div class="field-row">'
     + '<div class="field"><label>' + (instId ? 'المبلغ اللي وصل' : 'المبلغ') + '</label><input id="pAmount" type="number" inputmode="decimal" step="0.01" value="' + (prefill > 0 ? prefill : '') + '" required></div>'
-    + '<div class="field"><label>التاريخ</label><input id="pDate" type="date" value="' + todayISO() + '"></div>'
+    + '<div class="field"><label>التاريخ</label><input id="pDate" type="date" value="' + payDefaultDate + '"></div>'
     + '</div>'
     + '<div class="field"><label>ملاحظة (اختياري)</label><input id="pNote" placeholder="كاش / فودافون كاش ..."></div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">' + (instId ? 'وصل' : 'حفظ الدفعة') + '</button></div>'
