@@ -2,8 +2,8 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.18';
-const APP_VERSION_CODE = 39;
+const APP_VERSION = '3.19';
+const APP_VERSION_CODE = 40;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
