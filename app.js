@@ -2,7 +2,7 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.12';
+const APP_VERSION = '3.13';
 const APP_VERSION_CODE = 30;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -333,6 +333,53 @@ function viewCustomers(){
   return html;
 }
 
+function customerDetailsText(c){
+  const s = customerSummary(c.id);
+  const ds = dealsOf(c.id);
+  const items = ds.map(function(d){ return d.item; }).filter(Boolean);
+  const total = ds.reduce(function(a, d){ return a + num(d.total); }, 0);
+  const down = ds.reduce(function(a, d){ return a + num(d.down); }, 0);
+  const paid = ds.reduce(function(a, d){ return a + paidOf(d.id); }, 0);
+  const lines = [];
+  lines.push('أقساطي — محمود عبدالله');
+  lines.push('العميل: ' + (c.name || ''));
+  if(items.length) lines.push('الصنف: ' + items.join(' + '));
+  if(total > 0) lines.push('السعر النهائي: ' + fmt(total) + ' ج.م');
+  if(down + paid > 0) lines.push('المدفوع: ' + fmt(down + paid) + ' ج.م');
+  lines.push('المتبقي: ' + fmt(s.remaining) + ' ج.م');
+  if(s.late > 0) lines.push('متأخر: ' + fmt(s.late) + ' ج.م');
+  if(s.nextDue) lines.push('القسط الجاي: ' + fmt(s.nextDue.amount) + ' ج.م يوم ' + dLabel(s.nextDue.due));
+  else if(!ds.length) lines.push('مفيش صفقات مسجلة.');
+  else lines.push('خلص كل الأقساط.');
+  return lines.join('\n');
+}
+function copyFallback(txt){
+  const ta = document.createElement('textarea');
+  ta.value = txt;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '0';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  let ok = false;
+  try{ ok = document.execCommand('copy'); }catch(e){ ok = false; }
+  document.body.removeChild(ta);
+  if(ok) alert('اتنسخت — تقدر تلصقها في واتساب أو فيسبوك.');
+  else alert('مش عارف أنسخ لوحدي. الكلام اللي تبعته:\n\n' + txt);
+}
+function copyText(txt){
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(function(){
+      alert('اتنسخت — تقدر تلصقها في واتساب أو فيسبوك.');
+    }).catch(function(){ copyFallback(txt); });
+  } else copyFallback(txt);
+}
+function shareText(txt){
+  if(navigator.share){
+    navigator.share({ text: txt }).catch(function(){});
+  } else copyText(txt);
+}
 function viewCustomer(c){
   const s = customerSummary(c.id);
   const ds = dealsOf(c.id);
@@ -349,6 +396,8 @@ function viewCustomer(c){
     + '<div class="money-box hi"><div class="k">الباقي عليه</div><div class="v">' + fmt(s.remaining) + '</div></div>'
     + '<div class="money-box red"><div class="k">متأخر</div><div class="v">' + fmt(s.late) + '</div></div>'
     + '</div>'
+    + '<button class="btn primary block" data-action="cust-copy" data-id="' + c.id + '" style="margin-top:10px">انسخ التفاصيل</button>'
+    + '<button class="btn ghost block" data-action="cust-share" data-id="' + c.id + '" style="margin-top:8px">مشاركة</button>'
     + '</div>'
     + '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">ملاحظات</span><button class="mini go" data-action="add-note" data-id="' + c.id + '">+ إضافة</button></div>'
@@ -1829,6 +1878,8 @@ document.addEventListener('click', ev => {
   else if(a === 'set-capital'){ capitalSheet(); }
   else if(a === 'set-cash'){ cashSheet(); }
   else if(a === 'about'){ aboutSheet(); }
+  else if(a === 'cust-copy'){ const cc = getCustomer(el.dataset.id); if(cc) copyText(customerDetailsText(cc)); }
+  else if(a === 'cust-share'){ const cs = getCustomer(el.dataset.id); if(cs) shareText(customerDetailsText(cs)); }
   else if(a === 'settings-menu'){ settingsSheet(); }
   else if(a === 'settings-sync'){ syncSheet(); }
   else if(a === 'settings-backup'){ backupSheet(); }
