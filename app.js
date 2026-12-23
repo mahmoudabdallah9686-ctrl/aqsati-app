@@ -2,8 +2,8 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.15';
-const APP_VERSION_CODE = 36;
+const APP_VERSION = '3.16';
+const APP_VERSION_CODE = 37;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
@@ -57,6 +57,7 @@ function normDigits(s){
 function num(v){ const n = parseFloat(normDigits(v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; }
 function r2(n){ return Math.round(num(n) * 100) / 100; }
 function fmt(n){ return Math.round(num(n)).toLocaleString('en-US'); }
+function fmt2(n){ const v = r2(n); return Math.abs(v - Math.round(v)) < 0.005 ? fmt(v) : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function toISO(d){ const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
 function parseISO(s){
   if(!s) return null;
@@ -450,7 +451,7 @@ function dealCard(d){
     const label = r.status === 'late' ? ('متأخر ' + Math.abs(daysBetween(todayISO(), r.due)) + ' يوم') : r.status === 'partial' ? 'مدفوع جزء' : '';
     html += '<div class="inst ' + cls + '">'
       + '<div class="inst-date" style="flex:0 0 86px;line-height:1.35"><b style="color:var(--text);font-size:14px">القسط ' + (ri + 1) + '</b><br><span style="font-size:12px">' + dmLabel(r.due) + '</span></div>'
-      + '<div class="inst-amt">' + fmt(r.amount) + ' ج.م' + (label ? '<br><span class="tiny">' + label + '</span>' : '') + '</div>'
+      + '<div class="inst-amt">' + fmt2(r.amount) + ' ج.م' + (label ? '<br><span class="tiny">' + label + '</span>' : '') + '</div>'
       + '<div class="inst-actions">'
       + '<button class="wsl ' + (done ? 'on' : (r.status === 'partial' ? 'part' : 'off')) + '" data-action="toggle-inst" data-deal="' + d.id + '" data-inst="' + r.id + '">' + (done ? 'وصل' : 'لسه') + '</button>'
       + '<button class="mini ghost" data-action="edit-inst" data-deal="' + d.id + '" data-inst="' + r.id + '">✎</button>'
@@ -1266,10 +1267,12 @@ function entrySheet(){
     + '<div class="calc-box" id="eCalc"></div>'
     + '<div class="field"><label>المدة</label><div class="chiprow">'
     + durs.map(function(n){ return '<button type="button" class="chipbtn monthsbtn" data-months="' + n + '">' + (n === 12 ? 'سنة' : n + ' شهور') + '</button>'; }).join('')
-    + '</div><input id="eMonths" type="number" inputmode="numeric" min="1" value="6" style="margin-top:8px" aria-label="عدد الشهور"></div>'
+    + '</div><input id="eMonths" type="text" inputmode="numeric" pattern="[0-9]*" value="6" placeholder="اكتب عدد الشهور" aria-label="عدد الشهور" style="margin-top:12px">'
+    + '<div class="hint">اكتب أي عدد شهور بنفسك — زي 17 أو 13 — أو دوس على زر من فوق.</div></div>'
     + '<div class="field"><label>نسبة الفايدة</label><div class="chiprow">'
     + [20, 30, 35].map(function(p){ return '<button type="button" class="chipbtn pctbtn2" data-pct="' + p + '">' + p + '%</button>'; }).join('')
-    + '</div><input id="ePct" type="number" inputmode="decimal" step="0.1" value="' + defPct + '" style="margin-top:8px" aria-label="نسبة الفايدة"></div>'
+    + '</div><input id="ePct" type="number" inputmode="decimal" step="0.1" value="' + defPct + '" style="margin-top:12px" aria-label="نسبة الفايدة">'
+    + '<div class="hint">اكتب النسبة بنفسك لو مش من الأزرار (زي 46.09).</div></div>'
     + '<div class="field"><label>تاريخ أول قسط</label><input id="eFirst" type="date" value="' + addMonths(t, 1) + '"></div>'
     + '<div class="section-title">الأقساط</div>'
     + '<div id="eInsts"></div>'
@@ -1282,10 +1285,11 @@ function entrySheet(){
     const down = num(el('eDown').value);
     const rem = Math.max(0, r2(buy - down));
     const pct = num(el('ePct').value);
-    const n = Math.max(1, Math.round(num(el('eMonths').value) || 1));
+    const rawM = String(el('eMonths').value == null ? '' : el('eMonths').value).replace(/[^0-9]/g, '');
+    const n = rawM === '' ? 0 : Math.max(1, Math.min(120, Math.round(num(rawM))));
     const profit = r2(rem * pct / 100);
     const totalAfter = r2(rem + profit);
-    const each = r2(totalAfter / n);
+    const each = n > 0 ? r2(totalAfter / n) : 0;
     return { buy: buy, down: down, rem: rem, pct: pct, n: n, profit: profit, totalAfter: totalAfter, each: each };
   };
   const paintChips = () => {
@@ -1299,17 +1303,22 @@ function entrySheet(){
     const firstDue = el('eFirst').value || addMonths(todayISO(), 1);
     el('eCalc').innerHTML = c.buy > 0
       ? 'الباقي بعد المقدم: <b>' + fmt(c.buy) + ' − ' + fmt(c.down) + ' = ' + fmt(c.rem) + '</b> ج.م<br>'
-        + 'الفايدة <b>' + c.pct + '%</b> على الباقي = <b>' + fmt(c.profit) + '</b> ج.م<br>'
-        + 'الإجمالي بعد الفايدة: <b>' + fmt(c.totalAfter) + '</b> ج.م<br>'
-        + 'القسط الشهري: <b>' + fmt(c.each) + '</b> ج.م × ' + c.n
+        + 'الفايدة <b>' + c.pct + '%</b> على الباقي = <b>' + fmt2(c.profit) + '</b> ج.م<br>'
+        + 'الإجمالي بعد الفايدة: <b>' + fmt2(c.totalAfter) + '</b> ج.م'
+        + (c.n > 0 ? '<br>القسط الشهري: <b>' + fmt2(c.each) + '</b> ج.م × ' + c.n : '')
       : 'اكتب سعر الشراء والمقدم عشان الحساب يظهر.';
+    if(c.buy > 0 && c.n === 0){
+      el('eInsts').innerHTML = '<div class="tiny">اكتب عدد الشهور عشان قايمة الأقساط تظهر.</div>';
+      paintChips();
+      return;
+    }
     let h = '';
     let acc = 0;
     for(let i = 0; i < c.n; i++){
       const amt = i === c.n - 1 ? r2(c.totalAfter - acc) : c.each;
       acc = r2(acc + amt);
       h += '<div class="inst"><div class="inst-date" style="flex:0 0 86px;line-height:1.35"><b style="color:var(--text);font-size:14px">القسط ' + (i + 1) + '</b><br><span style="font-size:12px">' + dmLabel(addMonths(firstDue, i)) + '</span></div>'
-        + '<div class="inst-amt">' + fmt(amt) + ' ج.م</div>'
+        + '<div class="inst-amt">' + fmt2(amt) + ' ج.م</div>'
         + '<span class="wsl off">لسه</span></div>';
     }
     el('eInsts').innerHTML = c.buy > 0 ? h : '<div class="tiny">الأقساط هتظهر أول ما تكتب سعر الشراء.</div>';
@@ -1329,6 +1338,7 @@ function entrySheet(){
     if(!name){ return; }
     const c = calc();
     if(c.buy <= 0){ alert('اكتب سعر الشراء الأول'); return; }
+    if(c.n === 0){ alert('اكتب عدد الشهور الأول'); return; }
     const firstDue = el('eFirst').value || addMonths(todayISO(), 1);
     const insts = [];
     let acc = 0;
@@ -1444,7 +1454,7 @@ function dealSheet(cid, opts){
       ? ((c.sell > 0 ? 'سعر البيع <b>' + fmt(c.sell) + '</b> (شرائك ' + fmt(c.buy) + ')' : 'سعر الشراء <b>' + fmt(c.buy) + '</b>') + ' − مقدم <b>' + fmt(c.down) + '</b> = الباقي <b>' + fmt(c.rem) + '</b> ج.م<br>'
         + '+ فايدة <b>' + c.rate + '%</b> على الباقي = <b>' + fmt(c.profit) + '</b> ج.م<br>'
         + 'الإجمالي بعد الفايدة: <b>' + fmt(c.base) + '</b> ج.م على ' + c.months + ' شهر<br>'
-        + 'القسط الشهري: <b>' + fmt(c.amt) + '</b> ج.م × ' + c.n + ' = الإجمالي اللي هيتحصل <b>' + fmt(c.total) + '</b> ج.م'
+        + 'القسط الشهري: <b>' + fmt2(c.amt) + '</b> ج.م × ' + c.n + ' = الإجمالي اللي هيتحصل <b>' + fmt2(c.total) + '</b> ج.م'
         + (c.sell > 0 ? '<br>مكسبك من الصفقة: <b>' + fmt(r2(c.total - c.buy)) + '</b> ج.م' : ''))
       : 'اكتب سعر الشراء والمقدم عشان الحساب يظهر.';
   };
