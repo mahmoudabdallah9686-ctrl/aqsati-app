@@ -2,8 +2,8 @@
 
 /* ====== بيانات وأدوات ====== */
 const LS_KEY = 'taqsit_v1';
-const APP_VERSION = '3.16';
-const APP_VERSION_CODE = 37;
+const APP_VERSION = '3.17';
+const APP_VERSION_CODE = 38;
 const UPDATE_BASE = 'https://mahmoudabdallah9686-ctrl.github.io/aqsati-app/';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const ORD = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر'];
@@ -132,14 +132,29 @@ function paidOf(dealId){ return paymentsOf(dealId).reduce((s, p) => s + num(p.am
 function dealRemaining(deal){ return Math.max(0, r2(num(deal.total) - num(deal.down) - paidOf(deal.id))); }
 function dealRows(deal){
   const insts = (deal.installments || []).slice().sort((a, b) => ((a.due || '') < (b.due || '') ? -1 : 1));
-  let left = paidOf(deal.id);
+  const ids = {};
+  insts.forEach(i => { ids[i.id] = true; });
+  const byInst = {};
+  let pool = 0;
+  paymentsOf(deal.id).forEach(p => {
+    if(p.instId && ids[p.instId]) byInst[p.instId] = r2((byInst[p.instId] || 0) + num(p.amount));
+    else pool = r2(pool + num(p.amount));
+  });
   const t = todayISO();
   return insts.map(i => {
     const amt = r2(i.amount);
-    let paidPart = 0, status = 'due';
-    if(left >= amt - 0.005 && amt > 0){ paidPart = amt; status = 'paid'; left = r2(left - amt); }
-    else if(left > 0.005){ paidPart = r2(left); status = 'partial'; left = 0; }
-    else if(amt === 0){ status = 'paid'; }
+    let paidPart = Math.min(amt, r2(byInst[i.id] || 0));
+    const spill = r2((byInst[i.id] || 0) - paidPart);
+    if(spill > 0.005) pool = r2(pool + spill);
+    if(paidPart < amt - 0.005 && pool > 0.005){
+      const take = Math.min(r2(amt - paidPart), pool);
+      paidPart = r2(paidPart + take);
+      pool = r2(pool - take);
+    }
+    let status = 'due';
+    if(amt === 0) status = 'paid';
+    else if(paidPart >= amt - 0.005) status = 'paid';
+    else if(paidPart > 0.005) status = 'partial';
     const unpaid = Math.max(0, r2(amt - paidPart));
     const late = status !== 'paid' && i.due && i.due < t;
     return { id: i.id, due: i.due, amount: amt, paidPart: paidPart, unpaid: unpaid, status: late ? 'late' : status, late: late };
@@ -448,7 +463,7 @@ function dealCard(d){
   rows.forEach((r, ri) => {
     const done = r.status === 'paid';
     const cls = done ? 'paid' : r.status === 'late' ? 'late' : '';
-    const label = r.status === 'late' ? ('متأخر ' + Math.abs(daysBetween(todayISO(), r.due)) + ' يوم') : r.status === 'partial' ? 'مدفوع جزء' : '';
+    const label = r.status === 'late' ? ('متأخر ' + Math.abs(daysBetween(todayISO(), r.due)) + ' يوم') : r.status === 'partial' ? ('وصل ' + fmt2(r.paidPart) + ' — باقي ' + fmt2(r.unpaid)) : '';
     html += '<div class="inst ' + cls + '">'
       + '<div class="inst-date" style="flex:0 0 86px;line-height:1.35"><b style="color:var(--text);font-size:14px">القسط ' + (ri + 1) + '</b><br><span style="font-size:12px">' + dmLabel(r.due) + '</span></div>'
       + '<div class="inst-amt">' + fmt2(r.amount) + ' ج.م' + (label ? '<br><span class="tiny">' + label + '</span>' : '') + '</div>'
@@ -1629,17 +1644,22 @@ function paySheet(dealId, instId){
   if(!deal) return;
   const rows = dealRows(deal);
   const row = instId ? rows.find(r => r.id === instId) : rows.find(r => r.status !== 'paid');
-  const prefill = row ? Math.round(row.unpaid) : Math.round(dealRemaining(deal));
+  const instNo = instId ? (rows.findIndex(r => r.id === instId) + 1) : 0;
+  const prefill = row ? r2(row.unpaid) : r2(dealRemaining(deal));
   const pays = paymentsOf(dealId);
-  let html = '<h2>تسجيل دفعة</h2>';
-  html += '<div class="hint" style="margin-bottom:8px">' + esc(deal.item || 'صفقة') + ' — الباقي عليه: <b>' + fmt(dealRemaining(deal)) + '</b> ج.م</div>';
+  let html = '<h2>' + (instId ? ('القسط ' + instNo) : 'تسجيل دفعة') + '</h2>';
+  html += '<div class="hint" style="margin-bottom:8px">' + esc(deal.item || 'صفقة')
+    + (instId
+      ? (' — القسط ' + fmt2(row.amount) + ' ج.م • وصل منه <b>' + fmt2(row.paidPart) + '</b> • الباقي <b>' + fmt2(row.unpaid) + '</b> ج.م')
+      : (' — الباقي عليه: <b>' + fmt(dealRemaining(deal)) + '</b> ج.م'))
+    + '</div>';
   html += '<form id="fPay">'
     + '<div class="field-row">'
-    + '<div class="field"><label>المبلغ</label><input id="pAmount" type="number" inputmode="decimal" step="0.01" value="' + (prefill > 0 ? prefill : '') + '" required></div>'
+    + '<div class="field"><label>' + (instId ? 'المبلغ اللي وصل' : 'المبلغ') + '</label><input id="pAmount" type="number" inputmode="decimal" step="0.01" value="' + (prefill > 0 ? prefill : '') + '" required></div>'
     + '<div class="field"><label>التاريخ</label><input id="pDate" type="date" value="' + todayISO() + '"></div>'
     + '</div>'
     + '<div class="field"><label>ملاحظة (اختياري)</label><input id="pNote" placeholder="كاش / فودافون كاش ..."></div>'
-    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ الدفعة</button></div>'
+    + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">' + (instId ? 'وصل' : 'حفظ الدفعة') + '</button></div>'
     + '</form>';
   if(pays.length){
     html += '<div class="section-title">الدفعات المسجلة</div>';
@@ -1652,8 +1672,16 @@ function paySheet(dealId, instId){
     ev.preventDefault();
     const amount = num(document.getElementById('pAmount').value);
     if(amount <= 0) return;
+    if(instId){
+      const nowRow = dealRows(getDeal(dealId)).find(r => r.id === instId);
+      const cap = nowRow ? nowRow.unpaid : 0;
+      if(amount > cap + 0.005){
+        alert('المبلغ أكبر من الباقي على القسط (' + fmt2(cap) + ' ج.م). لو عايز تسجل مبلغ أكبر من كده، سجله من «تسجيل دفعة» تحت الصفقة.');
+        return;
+      }
+    }
     const payRec = { id: uid(), dealId: dealId, amount: r2(amount), date: document.getElementById('pDate').value || todayISO(), note: document.getElementById('pNote').value.trim() };
-    if(instId) payRec.instId = instId;
+    if(instId){ payRec.instId = instId; if(!payRec.note) payRec.note = 'القسط ' + (dealRows(getDeal(dealId)).findIndex(r => r.id === instId) + 1); }
     DB.payments.push(payRec);
     const payDeal = DB.deals.find(x => x.id === dealId);
     if(payDeal) touchCustomer(payDeal.customerId);
@@ -2166,10 +2194,7 @@ document.addEventListener('click', ev => {
       DB.payments = DB.payments.filter(p => !(p.dealId === dt.id && p.instId === row2.id));
       saveDB(); render(); return;
     }
-    if(row2.status === 'partial'){ paySheet(dt.id, row2.id); return; }
-    DB.payments.push({ id: uid(), dealId: dt.id, amount: r2(row2.unpaid), date: todayISO(), note: 'القسط ' + (ix + 1), instId: row2.id });
-    touchCustomer(dt.customerId);
-    saveDB(); render();
+    paySheet(dt.id, row2.id);
   }
   else if(a === 'cust-only'){
     const nEl = document.getElementById('eName');
