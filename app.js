@@ -181,22 +181,16 @@ function totals(){
   });
   return { owed: Math.round(owed), late: Math.round(late), lateCount: lateCount, customers: DB.customers.length };
 }
-function cashStartDate(){ return DB.settings.cashBaseDate || ''; }
-function dealStartDate(d){
-  const insts = (d.installments || []).slice().sort((a, b) => ((a.due || '') < (b.due || '') ? -1 : 1));
-  if(insts.length) return insts[0].due || d.createdAt || '';
-  return d.createdAt || '';
-}
 function moneyTotals(){
-  const since = cashStartDate();
-  const legacy = !since;
+  const baseAt = num(DB.settings.cashBaseAt);
+  const hasBase = baseAt > 0;
+  const after = function(r){ return num(r && r.createdAtMs) > baseAt; };
   let owed = 0, collected = 0, purchases = 0;
   let downSince = 0, purchasesSince = 0;
   DB.deals.forEach(d => {
     owed += dealRemaining(d);
-    const paid = paidOf(d.id);
-    collected += num(d.down) + paid;
-    const isNew = legacy ? true : (dealStartDate(d) >= since);
+    collected += num(d.down) + paidOf(d.id);
+    const isNew = hasBase ? after(d) : false;
     if(!d.paidFromCustomer){
       purchases += num(d.buy);
       if(isNew) purchasesSince += num(d.buy);
@@ -204,25 +198,19 @@ function moneyTotals(){
     if(isNew) downSince += num(d.down);
   });
   let paidSince = 0;
-  if(!legacy){
-    (DB.payments || []).forEach(p => { if(String(p.date || '') >= since) paidSince += num(p.amount); });
-  }
+  if(hasBase) (DB.payments || []).forEach(p => { if(after(p)) paidSince += num(p.amount); });
   const capital = num(DB.settings.capital);
-  const adj = num(DB.settings.cashAdjust);
   const base = num(DB.settings.cashBase);
   const advAll = (DB.advances || []);
   const openAdv = advAll.filter(x => !x.returned).reduce((a, x) => a + num(x.amount), 0);
-  const openAdvSince = legacy ? openAdv : advAll.filter(x => !x.returned && String(x.date || '') >= since).reduce((a, x) => a + num(x.amount), 0);
+  const openAdvSince = hasBase ? advAll.filter(x => !x.returned && after(x)).reduce((a, x) => a + num(x.amount), 0) : 0;
   const payoutsAll = (DB.settlements || []);
   const payouts = payoutsAll.reduce((a, x) => a + num(x.amount), 0);
-  const payoutsSince = legacy ? payouts : payoutsAll.filter(x => String(x.date || '') >= since).reduce((a, x) => a + num(x.amount), 0);
+  const payoutsSince = hasBase ? payoutsAll.filter(after).reduce((a, x) => a + num(x.amount), 0) : 0;
   const wdAll = (DB.withdrawals || []);
   const withdrawn = wdAll.reduce((a, x) => a + num(x.amount), 0);
-  const withdrawnSince = legacy ? withdrawn : wdAll.filter(x => String(x.date || '') >= since).reduce((a, x) => a + num(x.amount), 0);
-  const cash = legacy
-    ? (capital + collected - purchases + adj - openAdv - payouts - withdrawn)
-    : (base + downSince + paidSince - purchasesSince + adj - openAdvSince - payoutsSince - withdrawnSince);
-
+  const withdrawnSince = hasBase ? wdAll.filter(after).reduce((a, x) => a + num(x.amount), 0) : 0;
+  const cash = hasBase ? (base + downSince + paidSince - purchasesSince - openAdvSince - payoutsSince - withdrawnSince) : 0;
   return {
     advances: Math.round(openAdv),
     payouts: Math.round(payouts),
@@ -231,14 +219,13 @@ function moneyTotals(){
     collected: Math.round(collected),
     purchases: Math.round(purchases),
     capital: Math.round(capital),
-    adj: Math.round(adj),
+    adj: 0,
     base: Math.round(base),
-    since: since,
-    legacy: legacy,
+    hasBase: hasBase,
+    baseAt: baseAt,
     cash: Math.round(cash)
   };
 }
-
 function monthDue(mk){
   const out = [];
   DB.deals.forEach(d => {
@@ -320,8 +307,8 @@ function viewHome(){
     + '</div>';
   html += workingCard();
   html += cashShortfallHtml();
-  if(!cashStartDate() && (DB.payments || []).length){
-    html += '<div class="notice"><b>ظبط الخزنة على الحقيقة.</b> إنت مسجل أقساط، فلازم تكتب الكاش اللي معاك فعلاً مرة واحدة، وبعدها كل قسط تقبضه بيتزود لوحده.<br><button class="btn ghost block" data-action="set-cash" style="margin-top:8px">ظبط الخزنة</button></div>';
+  if(!moneyTotals().hasBase){
+    html += '<div class="notice"><b>الخزنة مش مظبوطة لسه.</b> لما تخلص تدخيل العملاء، اكتب الفلوس اللي معاك فعلاً مرة واحدة، وبعدها كل قسط تقبضه بيتزود في الخزنة لوحده.<br><button class="btn ghost block" data-action="set-cash" style="margin-top:8px">ظبط رصيد الخزنة</button></div>';
   }
 
   if(soon.length){
@@ -746,7 +733,7 @@ function sellStockSheet(id){
       }
       const rate = c > 0 ? r2((price - c) / c * 100) : 0;
       const deal = {
-        id: uid(), customerId: cid, item: x.name + (q > 1 ? ' ×' + q : ''),
+        id: uid(), createdAtMs: Date.now(), customerId: cid, item: x.name + (q > 1 ? ' ×' + q : ''),
         buy: c, sell: price, down: down, profitPct: rate, months: months, rate: rate,
         annualEq: r2(rate * 12 / months), base: rem, total: price,
         installments: insts, createdAt: todayISO(), stockId: x.id, agreed: true
@@ -820,8 +807,11 @@ function viewCash(){
   let html = '<div class="hero">'
     + '<div class="hero-label">الخزنة — نقدي في البيت</div>'
     + '<div class="hero-value">' + fmt(m.cash) + ' <small>ج.م</small></div>'
-    + '<div class="hero-sub"><span>رأس المال: <b>' + fmt(m.capital) + '</b></span><span>محصّل: <b>' + fmt(m.collected) + '</b></span><span>مشتريات: <b>' + fmt(m.purchases) + '</b></span></div>'
+    + '<div class="hero-sub"><span>محصّل: <b>' + fmt(m.collected) + '</b></span><span>مشتريات: <b>' + fmt(m.purchases) + '</b></span><span>عند الناس: <b>' + fmt(m.owed) + '</b></span></div>'
     + '</div>';
+  if(!m.hasBase){
+    html += '<div class="notice"><b>الخزنة لسه مش مظبوطة.</b> دوس «ظبط رصيد الخزنة» واكتب الفلوس اللي معاك فعلاً، وبعدها الأقساط اللي هتقبضها بتتزود لوحدها.</div>';
+  }
   html += cashShortfallHtml();
   html += workingCard();
   html += '<div class="card">'
@@ -834,12 +824,11 @@ function viewCash(){
     + '<div class="money-box red"><div class="k">فلوس الأجهزة (شراء)</div><div class="v">' + fmt(m.purchases) + '</div></div>'
     + '</div>'
 
-    + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">تعديل الخزنة</button>'
-    + '<button class="btn ghost block" data-action="set-capital" style="margin-top:8px">تعديل رأس المال الابتدائي</button>'
+    + '<button class="btn primary block" data-action="set-cash" style="margin-top:10px">ظبط رصيد الخزنة</button>'
     + '</div>';
   html += '<div class="card">'
     + '<div class="cust-top"><span class="cust-name" style="font-size:16px">الحساب</span></div>'
-    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = رأس المال + كل اللي حصّلته (مقدمات + أقساط) − فلوس الأجهزة اللي اشتريتها' + (m.adj !== 0 ? ' + تعديل يدوي (' + fmt(m.adj) + ')' : '') + '.</div>'
+    + '<div class="tiny" style="margin-top:6px;line-height:1.9">الخزنة = الرصيد اللي ظبطته' + (m.hasBase ? ' (' + fmt(m.base) + ')' : '') + ' + كل قسط قبضته بعد كده − أي مشتريات أو سلف أو سحب بعد كده. الأقساط اللي علمت عليها «وصل» قبل ما تظبط الرصيد بتفضل في سجل العميل بس، ومش بتزيد الخزنة.</div>'
     + '<div class="tiny" style="margin-top:8px">عملاء: <b>' + t.customers + '</b> • صفقات: <b>' + DB.deals.length + '</b> • متأخر: <b>' + fmt(t.late) + '</b> ج.م</div>'
     + '</div>';
   const realized = totalRealizedProfit();
@@ -1037,7 +1026,7 @@ function orderBuySheet(orderId){
       insts.push({ id: uid(), due: addMonths(firstDue, i * c.every), amount: amt });
     }
     DB.deals.push({
-      id: uid(), customerId: o.customerId, item: o.item, buy: r2(num(o.price)), down: r2(paid),
+      id: uid(), createdAtMs: Date.now(), customerId: o.customerId, item: o.item, buy: r2(num(o.price)), down: r2(paid),
       profitPct: c.pct, months: c.months, rate: c.pct, annualEq: r2(c.pct * 12 / c.months),
       base: c.base, total: r2(paid + c.base), installments: insts, createdAt: todayISO(),
       paidFromCustomer: true
@@ -1197,7 +1186,7 @@ function settleSheet(id){
     ev.preventDefault();
     const amt = r2(num(document.getElementById('stAmt').value));
     const date = document.getElementById('stDate').value || todayISO();
-    DB.settlements.push({ id: uid(), partnerId: p.id, amount: amt, date: date, periodStart: from, periodEnd: date, profit: profit });
+    DB.settlements.push({ id: uid(), createdAtMs: Date.now(), partnerId: p.id, amount: amt, date: date, periodStart: from, periodEnd: date, profit: profit });
     p.cycleStart = date;
     saveDB(); closeSheet(); render();
   });
@@ -1404,7 +1393,7 @@ function entrySheet(){
     const cust = { id: uid(), name: name, phone: el('ePhone').value.trim(), note: '', createdAt: todayISO() };
     DB.customers.push(cust);
     DB.deals.push({
-      id: uid(), customerId: cust.id, item: el('eItem').value.trim(),
+      id: uid(), createdAtMs: Date.now(), customerId: cust.id, item: el('eItem').value.trim(),
       buy: r2(c.buy), down: r2(c.down), profitPct: c.pct, months: c.n, rate: c.pct,
       annualEq: r2(c.pct * 12 / c.n),
       base: c.totalAfter, total: r2(c.down + c.totalAfter), installments: insts, createdAt: todayISO()
@@ -1563,7 +1552,7 @@ function dealSheet(cid, opts){
       insts.push({ id: uid(), due: addMonths(firstDue, i * every), amount: amt });
     }
     const deal = {
-      id: uid(), customerId: cid, item: el('dItem').value.trim(),
+      id: uid(), createdAtMs: Date.now(), customerId: cid, item: el('dItem').value.trim(),
       buy: r2(c.buy), down: r2(c.down), profitPct: c.pct, months: c.months, rate: c.rate, annualEq: c.annualEq,
       base: target, total: r2(c.down + target), installments: insts, createdAt: todayISO()
     };
@@ -1606,7 +1595,7 @@ function withdrawSheet(){
       alert('أقصى مبلغ تقدر تسحبه دلوقتي ' + fmt(avail) + ' ج.م. المبلغ أكبر من كده.');
       return;
     }
-    DB.withdrawals.push({ id: uid(), amount: amt, date: document.getElementById('wdDate').value || todayISO(), note: document.getElementById('wdNote').value.trim() });
+    DB.withdrawals.push({ id: uid(), createdAtMs: Date.now(), amount: amt, date: document.getElementById('wdDate').value || todayISO(), note: document.getElementById('wdNote').value.trim() });
     saveDB(); closeSheet(); render();
   });
 }
@@ -1625,26 +1614,24 @@ function advanceSheet(){
     ev.preventDefault();
     const amt = r2(num(document.getElementById('advAmt').value));
     if(amt <= 0) return;
-    DB.advances.push({ id: uid(), amount: amt, date: document.getElementById('advDate').value || todayISO(), dueDate: document.getElementById('advDue').value || '', note: document.getElementById('advNote').value.trim(), returned: false });
+    DB.advances.push({ id: uid(), createdAtMs: Date.now(), amount: amt, date: document.getElementById('advDate').value || todayISO(), dueDate: document.getElementById('advDue').value || '', note: document.getElementById('advNote').value.trim(), returned: false });
     saveDB(); closeSheet(); render();
   });
 }
 
 function cashSheet(){
   const m = moneyTotals();
-  const baseVal = DB.settings.cashBaseDate ? num(DB.settings.cashBase) : m.cash;
-  openSheet('<h2>الخزنة الحقيقية</h2>'
+  openSheet('<h2>رصيد الخزنة</h2>'
     + '<form id="fCash">'
-    + '<div class="field"><label>الفلوس اللي معايا فعلاً دلوقتي</label><input id="cashVal" type="number" inputmode="decimal" step="0.01" value="' + baseVal + '"></div>'
-    + '<div class="field"><label>من تاريخ</label><input id="cashDate" type="date" value="' + (DB.settings.cashBaseDate || todayISO()) + '"></div>'
-    + '<div class="hint">اكتب الكاش اللي في إيدك بجد. أي حاجة قبل التاريخ ده بتتحسب <b>تاريخ قديم</b>: الأقساط اللي علمتها «وصل» في الشهور اللي فاتت بتفضل في سجل العميل وفي «عند الناس» لكن مش بتزيد الخزنة، لأن الفلوس دي اتصرفت خلاص. من التاريخ ده ورايح، أي قسط تقبضه بيتزود في الخزنة لوحده.<br>تقدر تظبطها تاني في أي وقت بنفس الطريقة.</div>'
+    + '<div class="field"><label>الفلوس اللي معايا فعلاً دلوقتي</label><input id="cashVal" type="number" inputmode="decimal" step="0.01" value="' + (m.hasBase ? m.base : '') + '" placeholder="0"></div>'
+    + '<div class="hint">اكتب الكاش اللي في إيدك بجد. من اللحظة دي، كل قسط بتعلم عليه «وصل» بيتزود هنا لوحده، وكل قسط بتلغي «وصل» بتاعه بيتشال. ولو ظبطت الرقم تاني، الرقم الجديد <b>بيستبدل</b> القديم — مش بيتجمع عليه. الرقم ده مش بيغير أي عميل ولا صفقة ولا قسط.</div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">حفظ</button></div>'
     + '</form>');
   document.getElementById('fCash').addEventListener('submit', ev => {
     ev.preventDefault();
-    DB.settings.cashBase = r2(num(document.getElementById('cashVal').value));
-    DB.settings.cashBaseDate = document.getElementById('cashDate').value || todayISO();
-    DB.settings.cashAdjust = 0;
+    const v = document.getElementById('cashVal').value;
+    DB.settings.cashBase = r2(num(v));
+    DB.settings.cashBaseAt = Date.now();
     saveDB(); closeSheet(); render();
   });
 }
@@ -1695,23 +1682,15 @@ function paySheet(dealId, instId){
       ? (' — القسط ' + fmt2(row.amount) + ' ج.م • وصل منه <b>' + fmt2(row.paidPart) + '</b> • الباقي <b>' + fmt2(row.unpaid) + '</b> ج.م')
       : (' — الباقي عليه: <b>' + fmt(dealRemaining(deal)) + '</b> ج.م'))
     + '</div>';
-  const sinceD = cashStartDate();
-  const histInst = !!(instId && row && sinceD && row.due && row.due < sinceD);
-  const oldInstNoBase = !!(instId && row && !sinceD && row.due && row.due < todayISO());
-  if(histInst){
-    html += '<div class="notice" style="margin-bottom:8px">القسط ده من الشهور اللي فاتت، فهيتسجل في سجل العميل بس <b>مش هيزود الخزنة</b>.</div>';
-  }else if(oldInstNoBase){
-    html += '<div class="notice" style="margin-bottom:8px">ميعاد القسط ده فات. لو بتسجل أقساط قديمة اتعلمت خلاص، <b>ظبط الخزنة الأول</b> على الفلوس اللي معاك فعلاً عشان الفلوس القديمة متتحسبش مرتين.<br><button type="button" class="btn ghost block" data-action="set-cash" style="margin-top:8px">ظبط الخزنة على الحقيقة</button></div>';
-  }
-  const payDefaultDate = histInst ? row.due : todayISO();
   html += '<form id="fPay">'
     + '<div class="field-row">'
     + '<div class="field"><label>' + (instId ? 'المبلغ اللي وصل' : 'المبلغ') + '</label><input id="pAmount" type="number" inputmode="decimal" step="0.01" value="' + (prefill > 0 ? prefill : '') + '" required></div>'
-    + '<div class="field"><label>التاريخ</label><input id="pDate" type="date" value="' + payDefaultDate + '"></div>'
+    + '<div class="field"><label>التاريخ</label><input id="pDate" type="date" value="' + todayISO() + '"></div>'
     + '</div>'
     + '<div class="field"><label>ملاحظة (اختياري)</label><input id="pNote" placeholder="كاش / فودافون كاش ..."></div>'
     + '<div class="sheet-actions"><button type="button" class="btn ghost" data-action="close-sheet">إلغاء</button><button class="btn primary" type="submit">' + (instId ? 'وصل' : 'حفظ الدفعة') + '</button></div>'
-    + '</form>';
+    + '</form>'
+    + ((instId && row && row.paidPart > 0.005) ? '<button type="button" class="btn danger block" data-action="undo-inst" data-deal="' + dealId + '" data-inst="' + instId + '" style="margin-top:8px">ترجيع اللي اتسجل على القسط ده (' + fmt2(row.paidPart) + ' ج.م)</button>' : '');
   if(pays.length){
     html += '<div class="section-title">الدفعات المسجلة</div>';
     pays.slice().reverse().forEach(p => {
@@ -1731,7 +1710,7 @@ function paySheet(dealId, instId){
         return;
       }
     }
-    const payRec = { id: uid(), dealId: dealId, amount: r2(amount), date: document.getElementById('pDate').value || todayISO(), note: document.getElementById('pNote').value.trim() };
+    const payRec = { id: uid(), dealId: dealId, amount: r2(amount), date: document.getElementById('pDate').value || todayISO(), note: document.getElementById('pNote').value.trim(), createdAtMs: Date.now() };
     if(instId){ payRec.instId = instId; if(!payRec.note) payRec.note = 'القسط ' + (dealRows(getDeal(dealId)).findIndex(r => r.id === instId) + 1); }
     DB.payments.push(payRec);
     const payDeal = DB.deals.find(x => x.id === dealId);
@@ -2231,6 +2210,17 @@ document.addEventListener('click', ev => {
   else if(a === 'new-deal'){ dealSheet(el.dataset.cid); }
   else if(a === 'pay-inst'){ paySheet(el.dataset.deal, el.dataset.inst); }
   else if(a === 'pick-contact'){ pickContact(el.dataset.name, el.dataset.phone); }
+  else if(a === 'undo-inst'){
+    const du = getDeal(el.dataset.deal);
+    if(!du) return;
+    const instIdU = el.dataset.inst;
+    const linked = DB.payments.filter(p => p.dealId === du.id && p.instId === instIdU);
+    if(!linked.length){ alert('مفيش دفعات مربوطة بالقسط ده. تقدر تحذفها من «تسجيل دفعة».'); return; }
+    const sumU = r2(linked.reduce((x, p) => x + num(p.amount), 0));
+    if(!confirm('ترجيع كل اللي اتسجل على القسط ده (' + fmt2(sumU) + ' ج.م)؟')) return;
+    DB.payments = DB.payments.filter(p => !(p.dealId === du.id && p.instId === instIdU));
+    saveDB(); closeSheet(); render();
+  }
   else if(a === 'toggle-inst'){
     const dt = getDeal(el.dataset.deal);
     if(!dt) return;
